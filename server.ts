@@ -218,13 +218,14 @@ async function generateContentWithRetry(
           break;
         }
 
-        // Do not immediately hammer the same model again on 404 or 429 quota exhaustion
-        if (status === 404 || status === 429) {
+        // Do not retry 404 (unavailable model); for fallback 429, allow one short backoff retry for burst limits
+        if (status === 404) {
           break;
         }
 
         if (attempt < maxAttempts) {
-          const delayMs = 700 * attempt + Math.floor(Math.random() * 250);
+          const baseDelay = status === 429 ? 1300 : 700;
+          const delayMs = baseDelay * attempt + Math.floor(Math.random() * 300);
           await sleep(delayMs);
         }
       }
@@ -2027,7 +2028,7 @@ async function startServer() {
   // 7b. Search real playable YouTube educational class videos (no link pasting needed)
   app.get('/api/youtube/search', async (req, res) => {
     try {
-      const q = cleanText(req.query.q, 140);
+      const q = cleanText(req.query.q || req.query.topic, 140);
       const classLevel = cleanText(req.query.classLevel, 40);
       const syllabus = cleanText(req.query.syllabus, 60);
       const subject = cleanText(req.query.subject, 80);
@@ -2056,102 +2057,159 @@ async function startServer() {
       }
 
       const searchQuery = queryParts.join(' ').trim() || 'Class 10 Mathematics lecture';
-      const ytRes = await fetch(
-        `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`,
-        {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-          signal: AbortSignal.timeout(9000),
-        }
-      );
 
-      if (!ytRes.ok) {
-        res.status(502).json({ error: 'Unable to fetch YouTube classes right now. Please try again.' });
-        return;
-      }
-
-      const html = await ytRes.text();
-      const marker = 'var ytInitialData = ';
-      const start = html.indexOf(marker);
-      const end = start >= 0 ? html.indexOf(';</script>', start) : -1;
-
-      const videos: Array<{
+      type SearchVideoResult = {
         videoId: string;
         title: string;
         channelName: string;
         duration: string;
         thumbnailUrl: string;
         snippet: string;
-      }> = [];
-      const seen = new Set<string>();
+      };
 
-      if (start >= 0 && end > start) {
-        try {
-          const parsed = JSON.parse(html.slice(start + marker.length, end)) as unknown;
+      const extractVideosFromTree = (root: unknown): SearchVideoResult[] => {
+        const found: SearchVideoResult[] = [];
+        const seen = new Set<string>();
 
-          const walk = (node: unknown) => {
-            if (!node || typeof node !== 'object' || videos.length >= 8) return;
-            const record = node as Record<string, unknown>;
-            if (record.videoRenderer && typeof record.videoRenderer === 'object') {
-              const v = record.videoRenderer as {
-                videoId?: string;
-                title?: { runs?: Array<{ text?: string }> };
-                ownerText?: { runs?: Array<{ text?: string }> };
-                lengthText?: { simpleText?: string };
-                detailedMetadataSnippets?: Array<{
-                  snippetText?: { runs?: Array<{ text?: string }> };
-                }>;
-              };
-              const videoId = v.videoId ?? '';
-              if (/^[a-zA-Z0-9_-]{11}$/.test(videoId) && !seen.has(videoId)) {
-                const duration = cleanText(v.lengthText?.simpleText ?? '', 20);
-                const title = cleanText(
+        const walk = (node: unknown) => {
+          if (!node || typeof node !== 'object' || found.length >= 8) return;
+          const record = node as Record<string, unknown>;
+          if (record.videoRenderer && typeof record.videoRenderer === 'object') {
+            const v = record.videoRenderer as {
+              videoId?: string;
+              title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+              ownerText?: { runs?: Array<{ text?: string }> };
+              longBylineText?: { runs?: Array<{ text?: string }> };
+              lengthText?: { simpleText?: string; runs?: Array<{ text?: string }> };
+              detailedMetadataSnippets?: Array<{
+                snippetText?: { runs?: Array<{ text?: string }> };
+              }>;
+              descriptionSnippet?: { runs?: Array<{ text?: string }> };
+            };
+            const videoId = v.videoId ?? '';
+            if (/^[a-zA-Z0-9_-]{11}$/.test(videoId) && !seen.has(videoId)) {
+              const duration = cleanText(
+                v.lengthText?.simpleText ??
+                  (v.lengthText?.runs ?? []).map((r) => r.text ?? '').join(''),
+                20
+              );
+              const title = cleanText(
+                v.title?.simpleText ??
                   (v.title?.runs ?? []).map((r) => r.text ?? '').join(''),
-                  200
-                );
-                if (title && duration) {
-                  const channelName =
-                    cleanText((v.ownerText?.runs ?? []).map((r) => r.text ?? '').join(''), 120) ||
-                    'YouTube';
-                  const snippet = cleanText(
-                    (v.detailedMetadataSnippets?.[0]?.snippetText?.runs ?? [])
+                200
+              );
+              if (title && duration) {
+                const channelName =
+                  cleanText(
+                    (v.ownerText?.runs ?? v.longBylineText?.runs ?? [])
                       .map((r) => r.text ?? '')
                       .join(''),
-                    260
-                  );
-                  seen.add(videoId);
-                  videos.push({
-                    videoId,
-                    title,
-                    channelName,
-                    duration,
-                    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-                    snippet,
-                  });
-                }
-              }
-              return;
-            }
-
-            if (Array.isArray(node)) {
-              for (const item of node) {
-                walk(item);
-                if (videos.length >= 8) break;
-              }
-            } else {
-              for (const val of Object.values(record)) {
-                walk(val);
-                if (videos.length >= 8) break;
+                    120
+                  ) || 'YouTube';
+                const snippetRuns =
+                  v.detailedMetadataSnippets?.[0]?.snippetText?.runs ??
+                  v.descriptionSnippet?.runs ??
+                  [];
+                const snippet = cleanText(
+                  snippetRuns.map((r) => r.text ?? '').join(''),
+                  260
+                );
+                seen.add(videoId);
+                found.push({
+                  videoId,
+                  title,
+                  channelName,
+                  duration,
+                  thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+                  snippet,
+                });
               }
             }
-          };
+            return;
+          }
 
-          walk(parsed);
-        } catch {
-          // Ignore malformed JSON
+          if (Array.isArray(node)) {
+            for (const item of node) {
+              walk(item);
+              if (found.length >= 8) break;
+            }
+          } else {
+            for (const val of Object.values(record)) {
+              walk(val);
+              if (found.length >= 8) break;
+            }
+          }
+        };
+
+        walk(root);
+        return found;
+      };
+
+      let videos: SearchVideoResult[] = [];
+
+      // Primary: Structured YouTube InnerTube JSON search (faster & avoids HTML consent/marker flakiness)
+      try {
+        const itRes = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: 'WEB',
+                clientVersion: '2.20250101.00.00',
+                hl: 'en',
+                gl: 'IN',
+              },
+            },
+            query: searchQuery,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+
+        if (itRes.ok) {
+          const parsed = (await itRes.json()) as unknown;
+          videos = extractVideosFromTree(parsed);
+        }
+      } catch {
+        // Fall through to HTML results fallback below
+      }
+
+      // Fallback: YouTube HTML search results page
+      if (videos.length === 0) {
+        const ytRes = await fetch(
+          `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`,
+          {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+            signal: AbortSignal.timeout(9000),
+          }
+        );
+
+        if (!ytRes.ok) {
+          res.status(502).json({ error: 'Unable to fetch YouTube classes right now. Please try again.' });
+          return;
+        }
+
+        const html = await ytRes.text();
+        const marker = 'var ytInitialData = ';
+        const start = html.indexOf(marker);
+        const end = start >= 0 ? html.indexOf(';</script>', start) : -1;
+
+        if (start >= 0 && end > start) {
+          try {
+            const parsed = JSON.parse(html.slice(start + marker.length, end)) as unknown;
+            videos = extractVideosFromTree(parsed);
+          } catch {
+            // Ignore malformed JSON
+          }
         }
       }
 

@@ -196,19 +196,19 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
         </div>
 
         {/* Sub-tab Switcher */}
-        <div role="tablist" aria-label="Planner sections" className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start">
+        <div role="tablist" aria-label="Planner sections" className="inline-flex max-w-full overflow-x-auto p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'timetable'}
             onClick={() => setActiveTab('timetable')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'timetable'
                 ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            <CalendarDays className="w-4 h-4 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
+            <CalendarDays className="w-4 h-4 text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
             Study Time Table
           </button>
           <button
@@ -217,13 +217,13 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
             aria-selected={activeTab === 'alerts'}
             onClick={() => setActiveTab('alerts')}
             data-testid="planner-alerts-tab"
-            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'alerts'
                 ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            <BellRing className="w-4 h-4 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
+            <BellRing className="w-4 h-4 text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
             Study Alerts
             {activeAlerts.length > 0 && (
               <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/50 text-[#0284C7] dark:text-sky-300">
@@ -236,13 +236,13 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
             role="tab"
             aria-selected={activeTab === 'motivation'}
             onClick={() => setActiveTab('motivation')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'motivation'
                 ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            <Flame className="w-4 h-4 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
+            <Flame className="w-4 h-4 text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
             Motivation Classes (Optional)
           </button>
         </div>

@@ -49,7 +49,7 @@ interface SubscriptionModalProps {
 const INCLUDED_FEATURES = [
   'Unlimited Buddy AI Tutor — quick, clear chapter doubts by text, voice, or photo',
   'Combine Study with friends — live video & voice call rooms with shared timers & chat',
-  '2 full years of premium access for ₹200 (or ₹0.00 with a valid discount code)',
+  '2 full years of premium access for ₹200 (or lower with a valid discount / referral code)',
   'Learning Paths, Notes, Short Notes, Quizzes, PYQs, Revision & YouTube Classes stay free',
 ];
 

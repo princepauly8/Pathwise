@@ -1519,10 +1519,12 @@ export default function App() {
     const nextCompletedDates = passed
       ? recordModuleCompletionDate(activeProfile.completedDates)
       : activeProfile.completedDates ?? [];
+    const nextDailyStudyLog = addDailyStudyMinutes(activeProfile.dailyStudyLog, 15);
 
     updateActiveProfile((p) => ({
       ...p,
       completedDates: nextCompletedDates,
+      dailyStudyLog: nextDailyStudyLog,
       youtubeClasses: (p.youtubeClasses ?? []).map((c) => (c.id === classId ? updatedClass : c)),
     }));
 
@@ -1530,9 +1532,10 @@ export default function App() {
       saveYouTubeClassDoc(firebaseUser.uid, updatedClass).catch((err) => {
         console.error('Failed to sync YouTube quiz score:', err);
       });
-      if (passed) {
-        persistCompletedDatesIfAuthenticated(nextCompletedDates);
-      }
+      persistDailyStudyLogIfAuthenticated(
+        nextDailyStudyLog,
+        passed ? nextCompletedDates : undefined
+      );
     }
   };
 
@@ -1559,11 +1562,12 @@ export default function App() {
       updates.subjects
     );
 
-    const nextTimetable =
+    const timetableChanged =
       updates.dailyMinutes !== activeProfile.dailyMinutes ||
-      updates.subjects.join('|') !== activeProfile.subjects.join('|')
-        ? generateStudyTimetable(updates.subjects, updates.dailyMinutes)
-        : activeProfile.timetable;
+      updates.subjects.join('|') !== activeProfile.subjects.join('|');
+    const nextTimetable = timetableChanged
+      ? generateStudyTimetable(updates.subjects, updates.dailyMinutes)
+      : activeProfile.timetable;
 
     const updatedProfile: StudentProfile = {
       ...activeProfile,
@@ -1604,9 +1608,15 @@ export default function App() {
         goal: updates.goal,
         dailyMinutes: updates.dailyMinutes,
         timetable: nextTimetable,
-      }).catch((err) => {
-        console.error('Failed to sync account settings:', err);
-      });
+      })
+        .then(() => {
+          if (timetableChanged && nextTimetable) {
+            return saveStudentTimetableDoc(firebaseUser.uid, nextTimetable);
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to sync account settings:', err);
+        });
     }
 
     if (!updates.subjects.includes(activeSubject)) {

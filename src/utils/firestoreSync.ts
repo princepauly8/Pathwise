@@ -298,8 +298,27 @@ export async function createOrUpdateStudentAccountDoc(
 ): Promise<void> {
   const path = `students/${uid}`;
   const docRef = doc(db, 'students', uid);
-  const subjects = sanitizeSubjects(profile.subjects);
-  const language = clampString(profile.language || 'English', 60) || 'English';
+  const rawSubjects = sanitizeSubjects(profile.subjects);
+  const subjects = rawSubjects.length > 0 ? rawSubjects : ['Mathematics'];
+  const rawName = clampString(profile.name, 80);
+  const safeName = rawName.length >= 2 ? rawName : 'Student';
+  const rawClassLevel = clampString(profile.classLevel, 40);
+  const safeClassLevel = rawClassLevel.length >= 2 ? rawClassLevel : 'Class 10';
+  const rawSyllabus = clampString(profile.syllabus, 60);
+  const safeSyllabus = rawSyllabus.length >= 2 ? rawSyllabus : 'CBSE';
+  const rawLanguage = clampString(profile.language || 'English', 60);
+  const language = rawLanguage.length >= 2 ? rawLanguage : 'English';
+  const safeGoal: StudentProfile['goal'] =
+    profile.goal === 'foundations' ||
+    profile.goal === 'exam_prep' ||
+    profile.goal === 'deep_mastery'
+      ? profile.goal
+      : 'exam_prep';
+  const safeDailyMinutes: StudentProfile['dailyMinutes'] =
+    profile.dailyMinutes === 20 || profile.dailyMinutes === 45 || profile.dailyMinutes === 90
+      ? profile.dailyMinutes
+      : 45;
+  const safeEmail = clampString(email, 160);
   const theme: ThemePreference | undefined =
     profile.theme === 'light' || profile.theme === 'dark' || profile.theme === 'system'
       ? profile.theme
@@ -308,16 +327,17 @@ export async function createOrUpdateStudentAccountDoc(
   try {
     const existingSnap = await getDoc(docRef);
     if (!existingSnap.exists()) {
+      if (safeEmail.length < 3) return;
       const createPayload: Record<string, unknown> = {
         uid,
-        name: clampString(profile.name, 80),
-        email: clampString(email, 160),
-        classLevel: clampString(profile.classLevel, 40),
-        syllabus: clampString(profile.syllabus, 60),
+        name: safeName,
+        email: safeEmail,
+        classLevel: safeClassLevel,
+        syllabus: safeSyllabus,
         language,
         subjects,
-        goal: profile.goal,
-        dailyMinutes: profile.dailyMinutes,
+        goal: safeGoal,
+        dailyMinutes: safeDailyMinutes,
         timetable: sanitizeTimetable(profile.timetable),
         completedDates: sanitizeCompletedDates(profile.completedDates),
         dailyStudyLog: sanitizeDailyStudyLog(profile.dailyStudyLog),
@@ -332,13 +352,13 @@ export async function createOrUpdateStudentAccountDoc(
       await setDoc(docRef, createPayload);
     } else {
       const updatePayload: Record<string, unknown> = {
-        name: clampString(profile.name, 80),
-        classLevel: clampString(profile.classLevel, 40),
-        syllabus: clampString(profile.syllabus, 60),
+        name: safeName,
+        classLevel: safeClassLevel,
+        syllabus: safeSyllabus,
         language,
         subjects,
-        goal: profile.goal,
-        dailyMinutes: profile.dailyMinutes,
+        goal: safeGoal,
+        dailyMinutes: safeDailyMinutes,
         updatedAt: serverTimestamp(),
       };
       if (theme) {
@@ -483,6 +503,11 @@ export async function saveStudentRemindersDoc(
   }
 }
 
+async function parentStudentDocExists(uid: string): Promise<boolean> {
+  const parentSnap = await getDoc(doc(db, 'students', uid));
+  return parentSnap.exists();
+}
+
 export async function saveSubjectPathDoc(
   uid: string,
   subjectPath: SubjectPath
@@ -494,7 +519,7 @@ export async function saveSubjectPathDoc(
   // Strip undefined properties recursively and clamp personal notes for Firestore compatibility
   const cleanModules = JSON.parse(
     JSON.stringify(
-      subjectPath.modules.slice(0, 30).map((mod) => ({
+      (subjectPath.modules ?? []).slice(0, 30).map((mod) => ({
         ...mod,
         ...(typeof mod.studentNotes === 'string'
           ? { studentNotes: mod.studentNotes.slice(0, 6000) }
@@ -505,14 +530,18 @@ export async function saveSubjectPathDoc(
       }))
     )
   );
+  if (!Array.isArray(cleanModules) || cleanModules.length === 0) return;
+
+  const safeSubject = clampString(subjectPath.subject, 80) || 'General Studies';
 
   try {
+    if (!(await parentStudentDocExists(uid))) return;
     const existingSnap = await getDoc(docRef);
     if (!existingSnap.exists()) {
       const payload: Record<string, unknown> = {
         uid,
         subjectKey,
-        subject: clampString(subjectPath.subject, 80),
+        subject: safeSubject,
         domain: subjectPath.domain === 'humanities' ? 'humanities' : 'stem',
         overview: clampString(subjectPath.overview, 600),
         focusStrategy: clampString(subjectPath.focusStrategy, 600),
@@ -527,7 +556,7 @@ export async function saveSubjectPathDoc(
       await setDoc(docRef, payload);
     } else {
       const updatePayload: Record<string, unknown> = {
-        subject: clampString(subjectPath.subject, 80),
+        subject: safeSubject,
         domain: subjectPath.domain === 'humanities' ? 'humanities' : 'stem',
         overview: clampString(subjectPath.overview, 600),
         focusStrategy: clampString(subjectPath.focusStrategy, 600),
@@ -548,7 +577,8 @@ export async function saveTutorThreadDoc(
   subject: string,
   messages: TutorMessage[]
 ): Promise<void> {
-  const subjectKey = toSubjectKey(subject);
+  const safeSubject = clampString(subject, 80) || 'General Studies';
+  const subjectKey = toSubjectKey(safeSubject);
   const path = `students/${uid}/tutorThreads/${subjectKey}`;
   const docRef = doc(db, 'students', uid, 'tutorThreads', subjectKey);
   const boundedMessages = messages.slice(-40).map((m) => ({
@@ -559,12 +589,13 @@ export async function saveTutorThreadDoc(
   }));
 
   try {
+    if (!(await parentStudentDocExists(uid))) return;
     const existingSnap = await getDoc(docRef);
     if (!existingSnap.exists()) {
       await setDoc(docRef, {
         uid,
         subjectKey,
-        subject: clampString(subject, 80),
+        subject: safeSubject,
         messages: boundedMessages,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -601,18 +632,25 @@ export async function saveYouTubeClassDoc(uid: string, item: YouTubeClassItem): 
       ? Math.max(0, Math.min(100, Math.round(item.bestQuizScore)))
       : undefined;
 
+  const fallbackUrl = `https://www.youtube.com/watch?v=${item.videoId}`;
+  const rawUrl = clampString(item.url || fallbackUrl, 300);
+  const safeUrl = rawUrl.length >= 10 ? rawUrl : fallbackUrl;
+  const rawLang = clampString(item.language || 'English', 60);
+  const safeLanguage = rawLang.length >= 2 ? rawLang : 'English';
+
   try {
+    if (!(await parentStudentDocExists(uid))) return;
     const existingSnap = await getDoc(docRef);
     if (!existingSnap.exists()) {
       const payload: Record<string, unknown> = {
         uid,
         classId,
         videoId: clampString(item.videoId, 11),
-        url: clampString(item.url || `https://www.youtube.com/watch?v=${item.videoId}`, 300),
-        title: clampString(item.title || 'YouTube Study Class', 200),
-        channelName: clampString(item.channelName || 'YouTube', 120),
-        subject: clampString(item.subject || 'General Studies', 80),
-        language: clampString(item.language || 'English', 60) || 'English',
+        url: safeUrl,
+        title: clampString(item.title || 'YouTube Study Class', 200) || 'YouTube Study Class',
+        channelName: clampString(item.channelName || 'YouTube', 120) || 'YouTube',
+        subject: clampString(item.subject || 'General Studies', 80) || 'General Studies',
+        language: safeLanguage,
         summary: clampString(item.summary || '', 1200),
         keyTakeaways: cleanTakeaways,
         questions: cleanQuestions,
@@ -626,10 +664,10 @@ export async function saveYouTubeClassDoc(uid: string, item: YouTubeClassItem): 
       await setDoc(docRef, payload);
     } else {
       const updatePayload: Record<string, unknown> = {
-        title: clampString(item.title || 'YouTube Study Class', 200),
-        channelName: clampString(item.channelName || 'YouTube', 120),
-        subject: clampString(item.subject || 'General Studies', 80),
-        language: clampString(item.language || 'English', 60) || 'English',
+        title: clampString(item.title || 'YouTube Study Class', 200) || 'YouTube Study Class',
+        channelName: clampString(item.channelName || 'YouTube', 120) || 'YouTube',
+        subject: clampString(item.subject || 'General Studies', 80) || 'General Studies',
+        language: safeLanguage,
         summary: clampString(item.summary || '', 1200),
         keyTakeaways: cleanTakeaways,
         questions: cleanQuestions,

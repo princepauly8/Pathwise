@@ -44,6 +44,7 @@ import {
   toggle147Stage,
 } from '../utils/revision147';
 import { getLocalDateKey } from '../utils/studyAlerts';
+import { WeeklyStudyProgressChart } from './WeeklyStudyProgressChart';
 
 type RevisionMode = 'crash' | 'method147';
 type CrashSectionTab = 'plan' | 'formulas' | 'drill' | 'traps';
@@ -367,7 +368,7 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
         <div
           role="tablist"
           aria-label="Revision mode selector"
-          className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start"
+          className="inline-flex max-w-full overflow-x-auto p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start"
         >
           <button
             type="button"
@@ -375,13 +376,13 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
             data-testid="mode-crash-tab"
             aria-selected={mode === 'crash'}
             onClick={() => setMode('crash')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               mode === 'crash'
                 ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            <Zap className="w-4 h-4 text-[#D97706] dark:text-amber-400" aria-hidden="true" />
+            <Zap className="w-4 h-4 text-[#D97706] dark:text-amber-400 shrink-0" aria-hidden="true" />
             Exam Crash Revision
           </button>
 
@@ -391,13 +392,13 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
             data-testid="mode-147-tab"
             aria-selected={mode === 'method147'}
             onClick={() => setMode('method147')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               mode === 'method147'
                 ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            <CalendarCheck className="w-4 h-4 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
+            <CalendarCheck className="w-4 h-4 text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
             1-4-7 Study Method
             {due147Reviews.length > 0 && (
               <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">
@@ -407,6 +408,9 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Weekly Study Progress Bar Chart (Recharts — Last 7 Days) */}
+      <WeeklyStudyProgressChart profile={profile} />
 
       {/* ===================================================================== */}
       {/* MODE 1: EXAM CRASH REVISION                                           */}
