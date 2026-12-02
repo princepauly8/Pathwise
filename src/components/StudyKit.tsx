@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
@@ -32,6 +33,7 @@ import type {
   StudentProfile,
   VisualDiagram,
 } from '../types/study';
+import { formatChapterNumber } from '../utils/learningPath';
 import { generateStudyGuidePdf, type PdfMakerOptions } from '../utils/pdfMaker';
 import {
   MAX_MODULE_NOTES_LENGTH,
@@ -39,7 +41,6 @@ import {
   appendTranscriptText,
   countWords,
   formatSpeechErrorMessage,
-  getSpeechLocaleForLanguage,
   getSpeechRecognitionConstructor,
   type SpeechRecognitionInstance,
 } from '../utils/speechRecognition';
@@ -61,12 +62,15 @@ interface StudyKitProps {
   activeModuleId: string | null;
   isLoadingLesson: boolean;
   lessonError: string | null;
+  isLoadingShortNotes?: boolean;
+  shortNotesError?: string | null;
   onSelectSubjectAndModule: (subject: string, moduleId: string) => void;
   onGenerateLesson: (
     subject: string,
     module: LearningModule,
     mode: 'standard' | 'simpler' | 'real_world'
   ) => void;
+  onGenerateShortNotes?: (subject: string, module: LearningModule) => void;
   onToggleMastery: (subject: string, moduleId: string) => void;
   onSaveModuleNotes: (subject: string, moduleId: string, notes: string) => void;
   onGoToPractice: (subject: string, moduleId: string) => void;
@@ -89,8 +93,11 @@ export const StudyKit: React.FC<StudyKitProps> = ({
   activeModuleId,
   isLoadingLesson,
   lessonError,
+  isLoadingShortNotes = false,
+  shortNotesError = null,
   onSelectSubjectAndModule,
   onGenerateLesson,
+  onGenerateShortNotes,
   onToggleMastery,
   onSaveModuleNotes,
   onGoToPractice,
@@ -98,6 +105,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
   onBackToPaths,
 }) => {
   const [activeTab, setActiveTab] = useState<StudyTab>('notes');
+  const [copiedShortNotes, setCopiedShortNotes] = useState(false);
   const [selectedRecallOption, setSelectedRecallOption] = useState<number | null>(null);
   const [recallSubmitted, setRecallSubmitted] = useState(false);
 
@@ -128,9 +136,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
   // Student personal notes & Web Speech API voice dictation state
   const [notesDraft, setNotesDraft] = useState<string>(activeModule?.studentNotes ?? '');
   const [notesSaveStatus, setNotesSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
-  const [speechLocale, setSpeechLocale] = useState<string>(() =>
-    getSpeechLocaleForLanguage(profile.language)
-  );
+  const [speechLocale, setSpeechLocale] = useState<string>('en-IN');
   const [isDictating, setIsDictating] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [speechError, setSpeechError] = useState<string | null>(null);
@@ -176,10 +182,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
       : null;
   }, [activeSubject, activeModule?.id]);
 
-  // Keep speech locale synced when student changes their preferred study language
-  useEffect(() => {
-    setSpeechLocale(getSpeechLocaleForLanguage(profile.language));
-  }, [profile.language]);
+  // Voice dictation & Read Aloud stay in the user's chosen speech locale (independent of YouTube class language)
 
   const stopDictation = () => {
     const rec = recognitionRef.current;
@@ -539,7 +542,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
         studentName: profile.name,
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         moduleTitle: activeModule.title,
         moduleSubtitle: activeModule.subtitle,
@@ -596,7 +599,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
         ? ['', ...currentSummary.keyPoints.map((pt, i) => `${i + 1}. ${pt}`)]
         : []),
       '',
-      `Buddy's Tip: ${currentSummary.nextStepTip}`,
+      `Buddy AI Tip: ${currentSummary.nextStepTip}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(formatted);
@@ -621,6 +624,30 @@ export const StudyKit: React.FC<StudyKitProps> = ({
       ...activeModule.objectives.map((o) => `Be able to: ${o}`),
     ];
   }, [lesson, activeModule]);
+
+  const handleCopyShortNotes = async () => {
+    if (!activeModule || shortNotes.length === 0) return;
+    const meta = lesson?.shortNotesMeta;
+    const lines = [
+      `Short Notes — ${activeModule.title} (${profile.syllabus} ${profile.classLevel} ${activeSubject})`,
+      ...(meta?.chapterOverview ? ['', meta.chapterOverview] : []),
+      '',
+      ...shortNotes.map((pt, idx) => `${String(idx + 1).padStart(2, '0')}. ${pt}`),
+      ...(meta?.mustRememberFormulas?.length
+        ? ['', 'Must-Remember Formulas & Rules:', ...meta.mustRememberFormulas.map((f) => `- ${f}`)]
+        : []),
+      ...(meta?.examTraps?.length
+        ? ['', 'Common Exam Traps:', ...meta.examTraps.map((t) => `- ${t}`)]
+        : []),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedShortNotes(true);
+      window.setTimeout(() => setCopiedShortNotes(false), 1800);
+    } catch {
+      // Ignore clipboard errors in restricted contexts
+    }
+  };
 
   const shortcuts = useMemo(() => {
     if (lesson?.studyShortcuts && lesson.studyShortcuts.length > 0) {
@@ -784,7 +811,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
           >
             {currentPath.modules.map((m) => (
               <option key={m.id} value={m.id}>
-                0{m.order}. {m.title}
+                {formatChapterNumber(m.order)}. {m.title}
               </option>
             ))}
           </select>
@@ -796,7 +823,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
         <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
           <span className="text-[#0284C7] dark:text-sky-400">{profile.syllabus}</span> <span aria-hidden="true">·</span>{' '}
           {profile.classLevel} <span aria-hidden="true">·</span> {activeSubject}{' '}
-          <span aria-hidden="true">·</span> Module 0{activeModule.order} ({activeModule.stage}){' '}
+          <span aria-hidden="true">·</span> Chapter {formatChapterNumber(activeModule.order)} ({activeModule.stage}){' '}
           <span aria-hidden="true">·</span>{' '}
           <span className="font-mono tabular-nums">{activeModule.estimatedMinutes} min</span>
         </p>
@@ -1428,7 +1455,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                       <div className="flex items-center gap-2.5 py-2 text-xs text-slate-700 dark:text-slate-300">
                         <Loader2 className="w-4 h-4 animate-spin text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
                         <span>
-                          Buddy is summarizing {notesDraft.trim() ? 'your notes & this lesson' : 'the current lesson notes'}…
+                          Buddy AI is summarizing {notesDraft.trim() ? 'your notes & this lesson' : 'the current lesson notes'}…
                         </span>
                       </div>
                     ) : summaryError ? (
@@ -1513,7 +1540,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                                 className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed"
                               >
                                 <span className="font-mono text-[11px] font-semibold text-[#0284C7] dark:text-sky-400 pt-0.5 shrink-0 tabular-nums">
-                                  0{idx + 1}.
+                                  {String(idx + 1).padStart(2, '0')}.
                                 </span>
                                 <span>{point}</span>
                               </li>
@@ -1524,7 +1551,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                         <div className="rounded-lg bg-white/85 dark:bg-slate-900/75 border border-sky-200/70 dark:border-sky-800/60 px-3 py-2.5 flex items-start justify-between gap-2.5">
                           <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                             <strong className="font-semibold text-[#0F172A] dark:text-slate-100">
-                              Buddy’s Tip:
+                              Buddy AI’s Tip:
                             </strong>{' '}
                             {currentSummary.nextStepTip}
                           </p>
@@ -1534,7 +1561,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] dark:text-sky-400 hover:underline shrink-0 cursor-pointer pt-0.5"
                           >
                             <MessageSquare className="w-3 h-3" aria-hidden="true" />
-                            Ask Buddy
+                            Ask Buddy AI
                           </button>
                         </div>
                       </div>
@@ -1549,59 +1576,172 @@ export const StudyKit: React.FC<StudyKitProps> = ({
 
       {/* TAB 2: SHORT NOTES */}
       {activeTab === 'short_notes' && (
-        <section aria-label="Exam-night short notes" className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-6 sm:p-8 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+        <section
+          aria-label="Exam-night short notes"
+          data-testid="studykit-short-notes-section"
+          className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-6 sm:p-8 space-y-6"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
             <div className="space-y-1">
               <p className="text-xs font-medium text-[#0284C7] dark:text-sky-400">
-                Exam-Night Cram Sheet · {profile.syllabus} {profile.classLevel}
+                Exam-Night Cram Sheet · {profile.syllabus} {profile.classLevel} ·{' '}
+                <span className="font-mono tabular-nums">{shortNotes.length} key points</span>
               </p>
               <h2 className="font-display text-2xl font-semibold text-[#0F172A] dark:text-slate-100">
                 Short Notes — {activeModule.title}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('pdf')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-[#F8FAFC] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer self-start sm:self-auto whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Export in PDF Maker
-            </button>
-          </div>
 
-          <ul className="space-y-3">
-            {shortNotes.map((bullet, idx) => (
-              <li
-                key={idx}
-                className="flex items-start gap-3.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 px-4 py-3.5 text-sm sm:text-base text-[#0F172A] dark:text-slate-100 leading-relaxed"
-              >
-                <span className="font-mono text-xs font-semibold text-[#0284C7] dark:text-sky-400 pt-1 tabular-nums shrink-0">
-                  0{idx + 1}
-                </span>
-                <span>{bullet}</span>
-              </li>
-            ))}
-          </ul>
-
-          {!lesson && (
-            <div className="pt-2 flex items-center justify-between gap-4 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Want deeper AI-generated formulas and short notes tailored to {profile.syllabus}?
-              </p>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={isLoadingLesson}
-                onClick={() => onGenerateLesson(activeSubject, activeModule, 'standard')}
+                data-testid="generate-short-notes-btn"
+                disabled={isLoadingShortNotes || isLoadingLesson}
+                onClick={() =>
+                  onGenerateShortNotes
+                    ? onGenerateShortNotes(activeSubject, activeModule)
+                    : onGenerateLesson(activeSubject, activeModule, 'standard')
+                }
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
               >
-                {isLoadingLesson ? (
+                {isLoadingShortNotes || isLoadingLesson ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                Generate AI Short Notes
+                {lesson?.shortNotesMeta
+                  ? 'Refresh Short Notes'
+                  : 'Generate Perfect Short Notes'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyShortNotes()}
+                disabled={shortNotes.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F172A] dark:text-slate-100 bg-[#F8FAFC] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {copiedShortNotes ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('pdf')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F172A] dark:text-slate-100 bg-[#F8FAFC] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                PDF Maker
               </button>
             </div>
+          </div>
+
+          {shortNotesError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-300 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" aria-hidden="true" />
+                <span>{shortNotesError}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isLoadingShortNotes}
+                onClick={() =>
+                  onGenerateShortNotes
+                    ? onGenerateShortNotes(activeSubject, activeModule)
+                    : onGenerateLesson(activeSubject, activeModule, 'standard')
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-900 dark:text-red-200 bg-white dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-md cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Retry
+              </button>
+            </div>
+          )}
+
+          {isLoadingShortNotes ? (
+            <div className="py-10 text-center space-y-3">
+              <Loader2 className="w-6 h-6 animate-spin text-[#0284C7] dark:text-sky-400 mx-auto" aria-hidden="true" />
+              <p className="text-sm font-medium text-[#0F172A] dark:text-slate-100">
+                Crafting exam-ready short notes, formulas &amp; exam traps for {activeModule.title}...
+              </p>
+            </div>
+          ) : (
+            <>
+              {lesson?.shortNotesMeta?.chapterOverview && (
+                <div className="rounded-xl border border-sky-200/80 dark:border-sky-800/70 bg-sky-50/50 dark:bg-sky-950/30 px-4 py-3.5">
+                  <p className="text-xs font-semibold text-[#0284C7] dark:text-sky-400 mb-1">
+                    Chapter Big Picture
+                  </p>
+                  <p className="text-sm text-[#0F172A] dark:text-slate-100 leading-relaxed">
+                    {lesson.shortNotesMeta.chapterOverview}
+                  </p>
+                </div>
+              )}
+
+              <ul className="space-y-2.5" data-testid="short-notes-list">
+                {shortNotes.map((bullet, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-3.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 px-4 py-3.5 text-sm sm:text-base text-[#0F172A] dark:text-slate-100 leading-relaxed"
+                  >
+                    <span className="font-mono text-xs font-semibold text-[#0284C7] dark:text-sky-400 pt-1 tabular-nums shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+
+              {lesson?.shortNotesMeta?.mustRememberFormulas &&
+                lesson.shortNotesMeta.mustRememberFormulas.length > 0 && (
+                  <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+                      Must-Remember Formulas &amp; Key Rules
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {lesson.shortNotesMeta.mustRememberFormulas.map((formula, fIdx) => (
+                        <div
+                          key={fIdx}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 px-4 py-3 font-mono text-xs sm:text-sm text-[#0F172A] dark:text-sky-200"
+                        >
+                          {formula}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              {lesson?.shortNotesMeta?.examTraps &&
+                lesson.shortNotesMeta.examTraps.length > 0 && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <h3 className="text-sm font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      Common Exam Traps to Avoid
+                    </h3>
+                    <ul className="space-y-2">
+                      {lesson.shortNotesMeta.examTraps.map((trap, tIdx) => (
+                        <li
+                          key={tIdx}
+                          className="rounded-lg border border-amber-200/80 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/30 px-4 py-2.5 text-xs sm:text-sm text-amber-950 dark:text-amber-200 leading-relaxed"
+                        >
+                          {trap}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+            </>
           )}
         </section>
       )}
@@ -1643,7 +1783,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
               >
                 <div className="flex items-baseline gap-2.5">
                   <span className="font-mono text-xs font-semibold text-[#0284C7] dark:text-sky-400 tabular-nums">
-                    TRICK 0{idx + 1}
+                    TRICK {String(idx + 1).padStart(2, '0')}
                   </span>
                   <h3 className="font-display text-lg font-semibold text-[#0F172A] dark:text-slate-100">
                     {sc.title}
@@ -1672,7 +1812,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                 className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-4 space-y-1.5"
               >
                 <p className="font-mono text-xs font-semibold text-[#0284C7] dark:text-sky-400 tabular-nums">
-                  0{idx + 1}. {node.label}
+                  {String(idx + 1).padStart(2, '0')}. {node.label}
                 </p>
                 <p className="text-sm text-slate-700 dark:text-slate-300">{node.detail}</p>
                 {node.formula && (
@@ -1828,7 +1968,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
                   {
                     key: 'includeRoadmapOverview',
                     label: `6. Full ${activeSubject} Syllabus Roadmap`,
-                    desc: 'All 4 progressive modules with estimated study times.',
+                    desc: `All ${currentPath.modules.length} chapters in this subject roadmap with estimated study times.`,
                   },
                 ] as const
               ).map((item) => (
@@ -1897,7 +2037,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
       {/* Bottom Helper Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Have a doubt on {activeModule.title}? Ask Buddy, your AI Tutor, for step-by-step guidance.
+          Have a doubt on {activeModule.title}? Ask Buddy AI, your AI Study Tutor, for step-by-step guidance.
         </p>
         <button
           type="button"
@@ -1905,7 +2045,7 @@ export const StudyKit: React.FC<StudyKitProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
         >
           <MessageSquare className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
-          Ask Buddy about this module
+          Ask Buddy AI about this chapter
         </button>
       </div>
     </main>

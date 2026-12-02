@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   MOTIVATION_LIBRARY,
   SYLLABUS_BOARDS,
+  appendCustomChapterToPath,
   calculateOverallProgress,
   calculateStudyStreak,
   calculateSubjectProgress,
   classifySubjectDomain,
   createSampleStudentProfile,
   evaluateQuizScore,
+  formatChapterNumber,
   generateStudyTimetable,
   getRecommendedSubjectsForClass,
   mergeSubjectSelections,
@@ -87,21 +89,40 @@ test('MOTIVATION_LIBRARY provides structured 10-minute sessions', () => {
   }
 });
 
-test('calculateSubjectProgress and calculateOverallProgress compute accurate percentages', () => {
+test('calculateSubjectProgress and calculateOverallProgress compute accurate percentages for 14-chapter subjects', () => {
   const profile = createSampleStudentProfile();
   assert.equal(profile.syllabus, 'CBSE');
   const mathSummary = calculateSubjectProgress(profile.paths.Mathematics);
 
-  assert.equal(mathSummary.totalModules, 4);
+  assert.equal(mathSummary.totalModules, 14);
   assert.equal(mathSummary.masteredCount, 1);
-  assert.equal(mathSummary.percentComplete, 25);
+  assert.equal(mathSummary.percentComplete, Math.round((1 / 14) * 100));
   assert.equal(mathSummary.nextModule?.id, 'math-2');
 
   const overall = calculateOverallProgress(profile.subjects, profile.paths);
   assert.equal(overall.subjectCount, 3);
-  assert.equal(overall.totalModules, 10);
+  assert.equal(overall.totalModules, 42);
   assert.equal(overall.masteredModules, 1);
-  assert.equal(overall.overallPercent, 10);
+  assert.equal(overall.overallPercent, Math.round((1 / 42) * 100));
+});
+
+test('formatChapterNumber zero-pads single digits and preserves double digits', () => {
+  assert.equal(formatChapterNumber(1), '01');
+  assert.equal(formatChapterNumber(9), '09');
+  assert.equal(formatChapterNumber(10), '10');
+  assert.equal(formatChapterNumber(14), '14');
+});
+
+test('appendCustomChapterToPath adds a sequential chapter without altering existing chapters', () => {
+  const profile = createSampleStudentProfile();
+  const updated = appendCustomChapterToPath(profile.paths.Mathematics, {
+    title: 'Constructions & Geometric Proofs',
+    stage: 'Applied Practice',
+    focus: 'Line segment division and tangents',
+  });
+  assert.equal(updated.modules.length, 15);
+  assert.equal(updated.modules[14].order, 15);
+  assert.equal(updated.modules[14].title, 'Constructions & Geometric Proofs');
 });
 
 test('toggleModuleMastery marks a module mastered and advances next up_next module', () => {
@@ -110,7 +131,7 @@ test('toggleModuleMastery marks a module mastered and advances next up_next modu
 
   assert.equal(updated.modules[1].status, 'mastered');
   assert.equal(updated.modules[2].status, 'in_progress');
-  assert.equal(calculateSubjectProgress(updated).percentComplete, 50);
+  assert.equal(calculateSubjectProgress(updated).percentComplete, Math.round((2 / 14) * 100));
 
   const reverted = toggleModuleMastery(updated, 'math-2');
   assert.equal(reverted.modules[1].status, 'in_progress');

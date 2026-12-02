@@ -42,6 +42,12 @@ export const CLASSROOM_SCOPES: readonly string[] = [
   'https://www.googleapis.com/auth/classroom.topics.readonly',
 ];
 
+export const MEET_SCOPES: readonly string[] = [
+  'https://www.googleapis.com/auth/meetings.space.created',
+  'https://www.googleapis.com/auth/meetings.space.readonly',
+  'https://www.googleapis.com/auth/meetings.space.settings',
+];
+
 // Standard Firebase Auth Google provider for student sign-in (no restricted Classroom scopes)
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -53,20 +59,37 @@ for (const scope of CLASSROOM_SCOPES) {
   classroomProvider.addScope(scope);
 }
 
-// Strict in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
+// Dedicated Google Meet provider (only used when connecting Google Meet study calls)
+export const meetProvider = new GoogleAuthProvider();
+meetProvider.setCustomParameters({ prompt: 'select_account' });
+for (const scope of MEET_SCOPES) {
+  meetProvider.addScope(scope);
+}
+
+// Strict in-memory OAuth access token caches (never stored in localStorage/sessionStorage)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 const tokenListeners = new Set<(token: string | null) => void>();
+
+let isSigningInMeet = false;
+let cachedMeetAccessToken: string | null = null;
+const meetTokenListeners = new Set<(token: string | null) => void>();
 
 function setCachedAccessToken(token: string | null) {
   cachedAccessToken = token;
   tokenListeners.forEach((listener) => listener(token));
 }
 
-// Automatically clear in-memory access token whenever the user signs out
+function setCachedMeetAccessToken(token: string | null) {
+  cachedMeetAccessToken = token;
+  meetTokenListeners.forEach((listener) => listener(token));
+}
+
+// Automatically clear in-memory access tokens whenever the user signs out
 onAuthStateChanged(auth, (user) => {
   if (!user) {
     setCachedAccessToken(null);
+    setCachedMeetAccessToken(null);
   }
 });
 
@@ -104,6 +127,40 @@ export function initWorkspaceAuth(
   };
 }
 
+export function initMeetAuth(
+  onAuthSuccess?: (user: User, token: string) => void,
+  onAuthFailure?: () => void
+): Unsubscribe {
+  const unsubAuth = onAuthStateChanged(auth, (user) => {
+    if (user) {
+      if (cachedMeetAccessToken) {
+        onAuthSuccess?.(user, cachedMeetAccessToken);
+      } else if (!isSigningInMeet) {
+        setCachedMeetAccessToken(null);
+        onAuthFailure?.();
+      }
+    } else {
+      setCachedMeetAccessToken(null);
+      onAuthFailure?.();
+    }
+  });
+
+  const tokenListener = (token: string | null) => {
+    const user = auth.currentUser;
+    if (user && token) {
+      onAuthSuccess?.(user, token);
+    } else if (!isSigningInMeet) {
+      onAuthFailure?.();
+    }
+  };
+  meetTokenListeners.add(tokenListener);
+
+  return () => {
+    unsubAuth();
+    meetTokenListeners.delete(tokenListener);
+  };
+}
+
 export async function signInWithGoogleWorkspace(): Promise<{
   user: User;
   accessToken: string | null;
@@ -120,17 +177,42 @@ export async function signInWithGoogleWorkspace(): Promise<{
   }
 }
 
+export async function signInWithGoogleMeet(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  isSigningInMeet = true;
+  try {
+    const result = await signInWithPopup(auth, meetProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken ?? null;
+    setCachedMeetAccessToken(token);
+    return { user: result.user, accessToken: token };
+  } finally {
+    isSigningInMeet = false;
+  }
+}
+
 export async function getWorkspaceAccessToken(): Promise<string | null> {
   return cachedAccessToken;
+}
+
+export async function getMeetAccessToken(): Promise<string | null> {
+  return cachedMeetAccessToken;
 }
 
 export function clearWorkspaceAccessToken(): void {
   setCachedAccessToken(null);
 }
 
+export function clearMeetAccessToken(): void {
+  setCachedMeetAccessToken(null);
+}
+
 export async function signOutWorkspace(): Promise<void> {
   await signOut(auth);
   setCachedAccessToken(null);
+  setCachedMeetAccessToken(null);
 }
 
 export enum OperationType {

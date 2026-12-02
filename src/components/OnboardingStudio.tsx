@@ -10,7 +10,6 @@ import {
   validateStudentSetup,
 } from '../utils/learningPath';
 import { CurriculumBlueprint } from './EditorialIllustration';
-import { LanguageSelect } from './LanguageSelect';
 import { STATE_BOARD_PRESETS } from '../utils/syllabusSync';
 
 interface OnboardingStudioProps {
@@ -51,7 +50,6 @@ export const OnboardingStudio: React.FC<OnboardingStudioProps> = ({
   const [name, setName] = useState(defaultName);
   const [classLevel, setClassLevel] = useState('Class 10');
   const [syllabus, setSyllabus] = useState('CBSE');
-  const [language, setLanguage] = useState('English');
   const [customSyllabus, setCustomSyllabus] = useState('');
   const [useCustomSyllabus, setUseCustomSyllabus] = useState(false);
 
@@ -120,7 +118,7 @@ export const OnboardingStudio: React.FC<OnboardingStudioProps> = ({
       name: name.trim(),
       classLevel,
       syllabus: effectiveSyllabus,
-      language,
+      language: 'English',
       subjects: selectedSubjects,
       goal,
       dailyMinutes,
@@ -229,16 +227,7 @@ export const OnboardingStudio: React.FC<OnboardingStudioProps> = ({
                 )}
               </div>
 
-              <div>
-                <LanguageSelect
-                  id="onboarding-study-language"
-                  value={language}
-                  onChange={setLanguage}
-                  label="Preferred Study Language (English, Malayalam, Hindi & All Languages)"
-                />
-              </div>
-
-              {/* Syllabus Board Selector (CBSE, ICSE, State Board, IB, IGCSE, Custom) */}
+              {/* Syllabus Board Selector (CBSE, ICSE, State Board, Kerala SCERT, IB, IGCSE, Custom) */}
               <div className="space-y-3">
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
                   Select Syllabus / Curriculum Board

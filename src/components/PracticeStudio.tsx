@@ -31,6 +31,7 @@ import {
 } from '../utils/api';
 import {
   evaluateQuizScore,
+  formatChapterNumber,
   getSampleAptitudeQuestions,
   getSampleExampleQuestions,
   getSamplePreviousYearPaper,
@@ -85,6 +86,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   // Quiz state
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const [quizPage, setQuizPage] = useState<number | 'all'>(0);
 
   // Example Questions state (cached per subject)
   const [exampleCache, setExampleCache] = useState<Record<string, ExampleQuestion[]>>({});
@@ -181,6 +183,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   const handleSelectSubjectModule = (subject: string, modId: string) => {
     setQuizAnswers({});
     setQuizSubmitted(false);
+    setQuizPage(0);
     setPackError(null);
     onSelectSubjectAndModule(subject, modId);
   };
@@ -199,7 +202,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       const generated = await generateExampleQuestionsApi({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         moduleTitle: activeModule?.title,
       });
@@ -221,7 +224,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       const generated = await generateAptitudeQuestionsApi({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         moduleTitle: activeModule?.title,
       });
@@ -245,7 +248,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       const paper = await generatePreviousYearPaperApi({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         moduleTitle: activeModule?.title,
         referenceYear: pyqYear,
@@ -284,7 +287,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       const paper = await generateSimilarPreviousYearPaperApi({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         moduleTitle: activeModule?.title,
         referenceYear: targetYear,
@@ -391,7 +394,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
               >
                 {currentPath.modules.map((m) => (
                   <option key={m.id} value={m.id}>
-                    0{m.order}. {m.title}
+                    {formatChapterNumber(m.order)}. {m.title}
                   </option>
                 ))}
               </select>
@@ -454,8 +457,10 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-5">
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Module 0{activeModule.order} Checkpoint <span aria-hidden="true">·</span> Pass
-                    threshold 70%
+                    Chapter {formatChapterNumber(activeModule.order)} Checkpoint{' '}
+                    <span aria-hidden="true">·</span>{' '}
+                    <span className="font-mono tabular-nums">{questions.length} Qs</span>{' '}
+                    <span aria-hidden="true">·</span> Pass threshold 70%
                     {typeof activeModule.bestQuizScore === 'number' && (
                       <>
                         {' '}
@@ -471,13 +476,15 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    data-testid="generate-50-quiz-btn"
                     disabled={isGeneratingQuiz}
                     onClick={() => {
                       setQuizAnswers({});
                       setQuizSubmitted(false);
+                      setQuizPage(0);
                       onGenerateQuiz(activeSubject, activeModule);
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
@@ -487,7 +494,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                     ) : (
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    Generate Fresh AI Quiz
+                    Generate 50-Question AI Quiz
                   </button>
                   <button
                     type="button"
@@ -504,20 +511,23 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                 <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-12 text-center space-y-3">
                   <Loader2 className="w-6 h-6 animate-spin text-[#0284C7] dark:text-sky-400 mx-auto" aria-hidden="true" />
                   <p className="text-sm font-medium text-[#0F172A] dark:text-slate-100">
-                    Generating {profile.syllabus} checkpoint questions...
+                    Generating 50 syllabus-calibrated {profile.syllabus} questions...
                   </p>
                 </div>
               ) : questions.length === 0 ? (
                 <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-8 text-center space-y-4">
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    No checkpoint quiz generated for this module yet.
+                    No checkpoint quiz generated for this chapter yet.
                   </p>
                   <button
                     type="button"
-                    onClick={() => onGenerateQuiz(activeSubject, activeModule)}
+                    onClick={() => {
+                      setQuizPage(0);
+                      onGenerateQuiz(activeSubject, activeModule);
+                    }}
                     className="px-5 py-2.5 text-sm font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] rounded-lg cursor-pointer"
                   >
-                    Generate AI Quiz Now
+                    Generate 50-Question AI Quiz
                   </button>
                 </div>
               ) : (
@@ -536,8 +546,8 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                         </p>
                         <p className="text-sm text-slate-700 dark:text-slate-300">
                           {evaluation.passed
-                            ? 'Mastery verified — this module is automatically marked Mastered on your roadmap.'
-                            : 'Score 70% or higher to mark this module mastered. Review missed explanations below.'}
+                            ? 'Mastery verified — this chapter is automatically marked Mastered and earned a Lesson Badge (+100 XP).'
+                            : 'Score 70% or higher to mark this chapter mastered. Review missed explanations below.'}
                         </p>
                       </div>
                       <button
@@ -545,6 +555,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                         onClick={() => {
                           setQuizAnswers({});
                           setQuizSubmitted(false);
+                          setQuizPage(0);
                         }}
                         className="px-4 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap self-start sm:self-auto"
                       >
@@ -553,82 +564,169 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                     </div>
                   )}
 
-                  {questions.map((q, qIdx) => {
-                    const picked = quizAnswers[q.id];
+                  {/* 10-question pagination bar when quiz has > 10 questions */}
+                  {(() => {
+                    const pageSize = 10;
+                    const totalPages = Math.ceil(questions.length / pageSize);
+                    const safePage =
+                      quizPage === 'all'
+                        ? 'all'
+                        : Math.min(Math.max(0, quizPage), Math.max(0, totalPages - 1));
+                    const startIdx = safePage === 'all' ? 0 : safePage * pageSize;
+                    const visibleQuestions =
+                      safePage === 'all'
+                        ? questions
+                        : questions.slice(startIdx, startIdx + pageSize);
+
                     return (
-                      <article
-                        key={q.id}
-                        className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-6 space-y-4"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="space-y-1">
-                            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                              Q0{qIdx + 1} · {q.conceptTag}
-                            </p>
-                            <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100 leading-snug">
-                              {q.question}
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {q.options.map((opt, optIdx) => {
-                            const isPicked = picked === optIdx;
-                            const isCorrect = optIdx === q.correctIndex;
-                            let cls =
-                              'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-500';
-                            if (quizSubmitted) {
-                              if (isCorrect) {
-                                cls = 'bg-[#059669]/10 dark:bg-emerald-950/50 border-[#059669] dark:border-emerald-500 text-[#0F172A] dark:text-emerald-100';
-                              } else if (isPicked) {
-                                cls = 'bg-red-50 dark:bg-red-950/50 border-red-400 dark:border-red-500 text-red-900 dark:text-red-200';
-                              }
-                            } else if (isPicked) {
-                              cls = 'bg-[#0284C7]/10 dark:bg-sky-950/50 border-[#0284C7] dark:border-sky-400 text-[#0F172A] dark:text-sky-100';
-                            }
-
-                            return (
+                      <>
+                        {questions.length > pageSize && (
+                          <div
+                            data-testid="quiz-pagination-bar"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {Array.from({ length: totalPages }, (_, pIdx) => {
+                                const rangeStart = pIdx * pageSize + 1;
+                                const rangeEnd = Math.min((pIdx + 1) * pageSize, questions.length);
+                                const isActivePage = safePage === pIdx;
+                                return (
+                                  <button
+                                    key={pIdx}
+                                    type="button"
+                                    onClick={() => setQuizPage(pIdx)}
+                                    className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer tabular-nums ${
+                                      isActivePage
+                                        ? 'bg-[#0284C7] text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {rangeStart}–{rangeEnd}
+                                  </button>
+                                );
+                              })}
                               <button
-                                key={optIdx}
                                 type="button"
-                                onClick={() => {
-                                  if (!quizSubmitted) {
-                                    setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }));
-                                  }
-                                }}
-                                className={`text-left px-4 py-3 text-sm rounded-lg border transition-colors cursor-pointer ${cls}`}
+                                onClick={() => setQuizPage('all')}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                  safePage === 'all'
+                                    ? 'bg-[#0284C7] text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                }`}
                               >
-                                <span className="font-mono text-xs text-slate-400 dark:text-slate-500 mr-2">
-                                  {String.fromCharCode(65 + optIdx)}.
-                                </span>
-                                {opt}
+                                View All ({questions.length})
                               </button>
-                            );
-                          })}
-                        </div>
-
-                        {quizSubmitted && (
-                          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 bg-[#F8FAFC] dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-4 py-3">
-                            <strong className="font-semibold text-[#0F172A] dark:text-slate-100">Explanation:</strong>{' '}
-                            {q.explanation}
-                          </p>
+                            </div>
+                            <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                              {Object.keys(quizAnswers).length} / {questions.length} answered
+                            </span>
+                          </div>
                         )}
-                      </article>
+
+                        {visibleQuestions.map((q, localIdx) => {
+                          const globalIdx = startIdx + localIdx;
+                          const picked = quizAnswers[q.id];
+                          return (
+                            <article
+                              key={q.id}
+                              className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-6 space-y-4"
+                            >
+                              <div className="flex items-start justify-between gap-4">
+                                <div className="space-y-1">
+                                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                                    Q{String(globalIdx + 1).padStart(2, '0')} · {q.conceptTag}
+                                  </p>
+                                  <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100 leading-snug">
+                                    {q.question}
+                                  </h3>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {q.options.map((opt, optIdx) => {
+                                  const isPicked = picked === optIdx;
+                                  const isCorrect = optIdx === q.correctIndex;
+                                  let cls =
+                                    'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-500';
+                                  if (quizSubmitted) {
+                                    if (isCorrect) {
+                                      cls = 'bg-[#059669]/10 dark:bg-emerald-950/50 border-[#059669] dark:border-emerald-500 text-[#0F172A] dark:text-emerald-100';
+                                    } else if (isPicked) {
+                                      cls = 'bg-red-50 dark:bg-red-950/50 border-red-400 dark:border-red-500 text-red-900 dark:text-red-200';
+                                    }
+                                  } else if (isPicked) {
+                                    cls = 'bg-[#0284C7]/10 dark:bg-sky-950/50 border-[#0284C7] dark:border-sky-400 text-[#0F172A] dark:text-sky-100';
+                                  }
+
+                                  return (
+                                    <button
+                                      key={optIdx}
+                                      type="button"
+                                      onClick={() => {
+                                        if (!quizSubmitted) {
+                                          setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }));
+                                        }
+                                      }}
+                                      className={`text-left px-4 py-3 text-sm rounded-lg border transition-colors cursor-pointer ${cls}`}
+                                    >
+                                      <span className="font-mono text-xs text-slate-400 dark:text-slate-500 mr-2">
+                                        {String.fromCharCode(65 + optIdx)}.
+                                      </span>
+                                      {opt}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {quizSubmitted && (
+                                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 bg-[#F8FAFC] dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-4 py-3">
+                                  <strong className="font-semibold text-[#0F172A] dark:text-slate-100">Explanation:</strong>{' '}
+                                  {q.explanation}
+                                </p>
+                              )}
+                            </article>
+                          );
+                        })}
+
+                        {safePage !== 'all' && totalPages > 1 && (
+                          <div className="flex items-center justify-between pt-1">
+                            <button
+                              type="button"
+                              disabled={safePage === 0}
+                              onClick={() => setQuizPage(Math.max(0, safePage - 1))}
+                              className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 rounded-lg cursor-pointer"
+                            >
+                              Previous 10
+                            </button>
+                            <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                              Page {safePage + 1} / {totalPages}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={safePage >= totalPages - 1}
+                              onClick={() => setQuizPage(Math.min(totalPages - 1, safePage + 1))}
+                              className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 rounded-lg cursor-pointer"
+                            >
+                              Next 10
+                            </button>
+                          </div>
+                        )}
+                      </>
                     );
-                  })}
+                  })()}
 
                   {!quizSubmitted && (
-                    <div className="flex items-center justify-between pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                       <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                         {Object.keys(quizAnswers).length} / {questions.length} answered
                       </span>
                       <button
                         type="button"
-                        disabled={Object.keys(quizAnswers).length < questions.length}
+                        disabled={Object.keys(quizAnswers).length === 0}
                         onClick={handleSubmitQuiz}
                         className="px-6 py-2.5 text-sm font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
                       >
-                        Submit Checkpoint Quiz
+                        Submit Checkpoint Quiz ({Object.keys(quizAnswers).length} / {questions.length})
                       </button>
                     </div>
                   )}
@@ -677,7 +775,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                   <div className="p-6 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                       <span className="font-mono tabular-nums">
-                        Example 0{idx + 1} · {ex.marks} Marks · {ex.difficulty}
+                        Example {String(idx + 1).padStart(2, '0')} · {ex.marks} Marks · {ex.difficulty}
                       </span>
                       <button
                         type="button"
@@ -765,8 +863,8 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                   className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl p-6 space-y-4"
                 >
                   <div className="space-y-1">
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                      Aptitude 0{idx + 1} · {q.category}
+                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      Aptitude {String(idx + 1).padStart(2, '0')} · {q.category}
                     </p>
                     <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100 leading-relaxed">
                       {q.question}

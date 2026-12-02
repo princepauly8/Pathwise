@@ -222,9 +222,11 @@ export const ConfettiCelebration: React.FC<ConfettiCelebrationProps> = ({
           <p className="text-xs font-medium text-[#0284C7] dark:text-sky-400">
             {celebration.kind === 'streak_milestone'
               ? 'Streak Milestone Reached'
-              : celebration.kind === 'badge_unlocked'
-                ? 'New Achievement Badge'
-                : 'Daily Study Goal Completed'}
+              : celebration.kind === 'lesson_badge'
+                ? 'Lesson Badge Earned'
+                : celebration.kind === 'badge_unlocked'
+                  ? 'New Achievement Badge'
+                  : 'Daily Study Goal Completed'}
           </p>
           <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100 leading-snug">
             {celebration.title}

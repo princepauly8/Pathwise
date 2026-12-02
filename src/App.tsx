@@ -8,6 +8,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { Loader2 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import { AiTutor } from './components/AiTutor';
+import { AppTutorialModal } from './components/AppTutorialModal';
 import { AuthGate } from './components/AuthGate';
 import { CombineStudyRoom } from './components/CombineStudyRoom';
 import { ConfettiCelebration } from './components/ConfettiCelebration';
@@ -48,12 +49,14 @@ import {
   generateLearningPathsApi,
   generateLessonApi,
   generateQuizApi,
+  generateShortNotesApi,
 } from './utils/api';
 import {
   createOrUpdateStudentAccountDoc,
   deleteYouTubeClassDoc,
   loadStudentWorkspaceFromFirestore,
   saveStudentCompletedDatesDoc,
+  saveStudentDailyStudyLogDoc,
   saveStudentLanguageDoc,
   saveStudentRemindersDoc,
   saveStudentSubscriptionDoc,
@@ -65,11 +68,13 @@ import {
 } from './utils/firestoreSync';
 import {
   detectMilestoneCelebration,
+  evaluateLessonBadges,
   evaluateStudentAchievements,
   type CelebrationPayload,
 } from './utils/achievements';
 import { DEFAULT_LANGUAGE } from './utils/languages';
 import {
+  appendCustomChapterToPath,
   calculateStudyStreak,
   createSampleStudentProfile,
   generateStudyTimetable,
@@ -77,7 +82,16 @@ import {
   recordModuleCompletionDate,
   recordQuizMastery,
   toggleModuleMastery,
+  formatLocalDateKey as toLocalDateKey,
 } from './utils/learningPath';
+import {
+  addDailyStudyMinutes,
+  getMinutesForDate,
+} from './utils/dailyStudyGoal';
+import {
+  hasCompletedAppTutorial,
+  markAppTutorialCompleted,
+} from './utils/appTutorial';
 import {
   loadActiveStudentId,
   loadStudentProfiles,
@@ -116,19 +130,42 @@ import {
 } from './utils/theme';
 
 function hydrateProfiles(raw: StudentProfile[]): StudentProfile[] {
-  return raw.map((p) => ({
-    ...p,
-    syllabus: p.syllabus || 'CBSE',
-    language: p.language || DEFAULT_LANGUAGE,
-    timetable:
-      p.timetable && p.timetable.length > 0
-        ? p.timetable
-        : generateStudyTimetable(p.subjects, p.dailyMinutes),
-    completedDates: Array.isArray(p.completedDates) ? p.completedDates : [],
-    youtubeClasses: Array.isArray(p.youtubeClasses) ? p.youtubeClasses : [],
-    subscription: ensureStudentSubscription(p.subscription, p.createdAt),
-    reminders: ensureReminderSettings(p.reminders),
-  }));
+  let freshSampleCache: StudentProfile | null = null;
+  const getFreshSample = () => {
+    if (!freshSampleCache) freshSampleCache = createSampleStudentProfile();
+    return freshSampleCache;
+  };
+
+  return raw.map((p) => {
+    let hydratedPaths = p.paths;
+    if (p.id === 'sample-aarav-class10') {
+      const freshSample = getFreshSample();
+      const needsChapterUpgrade = freshSample.subjects.some(
+        (sub) => (p.paths[sub]?.modules?.length ?? 0) < (freshSample.paths[sub]?.modules?.length ?? 14)
+      );
+      if (needsChapterUpgrade) {
+        hydratedPaths = {
+          ...p.paths,
+          ...mergeSyncedSubjectPaths(p.paths, Object.values(freshSample.paths), true),
+        };
+      }
+    }
+
+    return {
+      ...p,
+      syllabus: p.syllabus || 'CBSE',
+      language: p.language || DEFAULT_LANGUAGE,
+      timetable:
+        p.timetable && p.timetable.length > 0
+          ? p.timetable
+          : generateStudyTimetable(p.subjects, p.dailyMinutes),
+      completedDates: Array.isArray(p.completedDates) ? p.completedDates : [],
+      youtubeClasses: Array.isArray(p.youtubeClasses) ? p.youtubeClasses : [],
+      subscription: ensureStudentSubscription(p.subscription, p.createdAt),
+      reminders: ensureReminderSettings(p.reminders),
+      paths: hydratedPaths,
+    };
+  });
 }
 
 function initLocalState(): {
@@ -210,6 +247,8 @@ export default function App() {
   } | null>(null);
   const [liveToastAlert, setLiveToastAlert] = useState<ActiveStudyAlert | null>(null);
   const [celebration, setCelebration] = useState<CelebrationPayload | null>(null);
+  const [isTutorialOpen, setIsTutorialOpen] = useState(false);
+  const [tutorialCompletedVersion, setTutorialCompletedVersion] = useState(0);
   const [alertClockTick, setAlertClockTick] = useState<number>(() => Date.now());
   const firedAlertIdsRef = useRef<Set<string>>(new Set());
   const milestoneSnapshotRef = useRef<{
@@ -217,6 +256,7 @@ export default function App() {
     streak: number;
     completedToday: boolean;
     unlockedBadgeIds: string[];
+    lessonBadgeIds: string[];
   } | null>(null);
 
   // Async loading & error states
@@ -237,6 +277,9 @@ export default function App() {
 
   const [isLoadingLesson, setIsLoadingLesson] = useState(false);
   const [lessonError, setLessonError] = useState<string | null>(null);
+
+  const [isLoadingShortNotes, setIsLoadingShortNotes] = useState(false);
+  const [shortNotesError, setShortNotesError] = useState<string | null>(null);
 
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
@@ -357,7 +400,9 @@ export default function App() {
 
     const streak = calculateStudyStreak(activeProfile.completedDates);
     const badges = evaluateStudentAchievements(activeProfile);
+    const lessonBadges = evaluateLessonBadges(activeProfile);
     const unlockedIds = badges.filter((b) => b.unlocked).map((b) => b.id);
+    const lessonBadgeIds = lessonBadges.map((b) => b.id);
     const prev = milestoneSnapshotRef.current;
 
     if (!prev || prev.profileId !== activeProfile.id) {
@@ -366,6 +411,7 @@ export default function App() {
         streak: streak.currentStreak,
         completedToday: streak.completedToday,
         unlockedBadgeIds: unlockedIds,
+        lessonBadgeIds,
       };
       return;
     }
@@ -377,6 +423,8 @@ export default function App() {
       nextCompletedToday: streak.completedToday,
       previousUnlockedBadgeIds: prev.unlockedBadgeIds,
       nextBadges: badges,
+      previousLessonBadgeIds: prev.lessonBadgeIds,
+      nextLessonBadges: lessonBadges,
     });
 
     milestoneSnapshotRef.current = {
@@ -384,6 +432,7 @@ export default function App() {
       streak: streak.currentStreak,
       completedToday: streak.completedToday,
       unlockedBadgeIds: unlockedIds,
+      lessonBadgeIds,
     };
 
     if (detected) {
@@ -451,6 +500,16 @@ export default function App() {
     if (!firebaseUser) return;
     saveStudentCompletedDatesDoc(firebaseUser.uid, completedDates).catch((err) => {
       console.error('Failed to sync study streak:', err);
+    });
+  };
+
+  const persistDailyStudyLogIfAuthenticated = (
+    dailyStudyLog: Record<string, number>,
+    completedDates?: string[]
+  ) => {
+    if (!firebaseUser) return;
+    saveStudentDailyStudyLogDoc(firebaseUser.uid, dailyStudyLog, completedDates).catch((err) => {
+      console.error('Failed to sync daily study log:', err);
     });
   };
 
@@ -530,12 +589,12 @@ export default function App() {
     setOnboardingError(null);
     setSyncNotice(null);
     try {
-      const selectedLanguage = input.language || DEFAULT_LANGUAGE;
+      const selectedLanguage = DEFAULT_LANGUAGE;
       const generatedPaths = await generateLearningPathsApi({
         studentName: input.name,
         classLevel: input.classLevel,
         syllabus: input.syllabus,
-        language: selectedLanguage,
+        language: DEFAULT_LANGUAGE,
         subjects: input.subjects,
         goal: input.goal,
         dailyMinutes: input.dailyMinutes,
@@ -667,10 +726,14 @@ export default function App() {
     const nextCompletedDates = newlyMastered
       ? recordModuleCompletionDate(activeProfile.completedDates)
       : activeProfile.completedDates ?? [];
+    const nextDailyStudyLog = newlyMastered
+      ? addDailyStudyMinutes(activeProfile.dailyStudyLog, 15)
+      : activeProfile.dailyStudyLog ?? {};
 
     updateActiveProfile((p) => ({
       ...p,
       completedDates: nextCompletedDates,
+      dailyStudyLog: nextDailyStudyLog,
       paths: {
         ...p.paths,
         [subject]: nextPath,
@@ -678,7 +741,7 @@ export default function App() {
     }));
     persistPathIfAuthenticated(nextPath);
     if (newlyMastered) {
-      persistCompletedDatesIfAuthenticated(nextCompletedDates);
+      persistDailyStudyLogIfAuthenticated(nextDailyStudyLog, nextCompletedDates);
     }
   };
 
@@ -720,6 +783,33 @@ export default function App() {
     persistPathIfAuthenticated(nextPath);
   };
 
+  const handleAddCustomChapter = (
+    subject: string,
+    params: { title: string; stage?: LearningModule['stage']; focus?: string }
+  ) => {
+    if (!activeProfile || !params.title.trim()) return;
+    let updatedPathToPersist: SubjectPath | null = null;
+    updateActiveProfile((p) => {
+      const targetPath = p.paths[subject];
+      if (!targetPath) return p;
+      const nextPath = appendCustomChapterToPath(targetPath, params);
+      updatedPathToPersist = nextPath;
+      return {
+        ...p,
+        paths: {
+          ...p.paths,
+          [subject]: nextPath,
+        },
+      };
+    });
+    if (updatedPathToPersist) {
+      const persisted = updatedPathToPersist as SubjectPath;
+      const added = persisted.modules[persisted.modules.length - 1];
+      if (added) setSelectedModuleId(added.id);
+      persistPathIfAuthenticated(persisted);
+    }
+  };
+
   const handleAdaptOrGeneratePath = async (subject: string, note?: string) => {
     if (!activeProfile) return;
     setAdaptingSubject(subject);
@@ -729,7 +819,7 @@ export default function App() {
         studentName: activeProfile.name,
         classLevel: activeProfile.classLevel,
         syllabus: activeProfile.syllabus,
-        language: activeProfile.language,
+        language: DEFAULT_LANGUAGE,
         subjects: [subject],
         goal: activeProfile.goal,
         dailyMinutes: activeProfile.dailyMinutes,
@@ -737,15 +827,25 @@ export default function App() {
       });
 
       if (generated) {
-        updateActiveProfile((p) => ({
-          ...p,
-          paths: {
-            ...p.paths,
-            [subject]: generated,
-          },
-        }));
-        setSelectedModuleId(generated.modules[0]?.id ?? null);
-        persistPathIfAuthenticated(generated);
+        let mergedToPersist: SubjectPath = generated;
+        updateActiveProfile((p) => {
+          const mergedMap = mergeSyncedSubjectPaths(p.paths, [generated], true);
+          const mergedPath = mergedMap[subject] ?? generated;
+          mergedToPersist = mergedPath;
+          return {
+            ...p,
+            paths: {
+              ...p.paths,
+              [subject]: mergedPath,
+            },
+          };
+        });
+        setSelectedModuleId(
+          mergedToPersist.modules.find((m) => m.status === 'in_progress')?.id ??
+            mergedToPersist.modules[0]?.id ??
+            null
+        );
+        persistPathIfAuthenticated(mergedToPersist);
       }
     } catch (err) {
       setAdaptError(err instanceof Error ? err.message : `Failed to update ${subject} path.`);
@@ -773,7 +873,7 @@ export default function App() {
         studentName: targetProfile.name,
         classLevel: targetProfile.classLevel,
         syllabus: targetProfile.syllabus,
-        language: targetProfile.language,
+        language: DEFAULT_LANGUAGE,
         subjects: subjectsToSync,
         goal: targetProfile.goal,
         dailyMinutes: targetProfile.dailyMinutes,
@@ -906,7 +1006,7 @@ export default function App() {
       const lesson = await generateLessonApi({
         classLevel: activeProfile.classLevel,
         syllabus: activeProfile.syllabus,
-        language: activeProfile.language,
+        language: DEFAULT_LANGUAGE,
         subject,
         moduleTitle: module.title,
         stage: module.stage,
@@ -915,26 +1015,130 @@ export default function App() {
         mode,
       });
 
-      const currentPath = activeProfile.paths[subject];
-      if (currentPath) {
+      let updatedPathToPersist: SubjectPath | null = null;
+      updateActiveProfile((p) => {
+        const currentPath = p.paths[subject];
+        if (!currentPath) return p;
         const updatedPath: SubjectPath = {
           ...currentPath,
-          modules: currentPath.modules.map((m) => (m.id === module.id ? { ...m, lesson } : m)),
+          modules: currentPath.modules.map((m) =>
+            m.id === module.id
+              ? {
+                  ...m,
+                  lesson: {
+                    ...lesson,
+                    shortNotesMeta: m.lesson?.shortNotesMeta,
+                  },
+                }
+              : m
+          ),
           updatedAt: new Date().toISOString(),
         };
-        updateActiveProfile((p) => ({
+        updatedPathToPersist = updatedPath;
+        return {
           ...p,
           paths: {
             ...p.paths,
             [subject]: updatedPath,
           },
-        }));
-        persistPathIfAuthenticated(updatedPath);
+        };
+      });
+      if (updatedPathToPersist) {
+        persistPathIfAuthenticated(updatedPathToPersist);
       }
     } catch (err) {
       setLessonError(err instanceof Error ? err.message : 'Unable to generate tailored study kit.');
     } finally {
       setIsLoadingLesson(false);
+    }
+  };
+
+  const handleGenerateShortNotes = async (subject: string, module: LearningModule) => {
+    if (!activeProfile) return;
+    setIsLoadingShortNotes(true);
+    setShortNotesError(null);
+    try {
+      const result = await generateShortNotesApi({
+        classLevel: activeProfile.classLevel,
+        syllabus: activeProfile.syllabus,
+        subject,
+        moduleTitle: module.title,
+        concepts: module.concepts,
+        objectives: module.objectives,
+      });
+
+      let updatedPathToPersist: SubjectPath | null = null;
+      updateActiveProfile((p) => {
+        const currentPath = p.paths[subject];
+        if (!currentPath) return p;
+        const updatedPath: SubjectPath = {
+          ...currentPath,
+          modules: currentPath.modules.map((m) => {
+            if (m.id !== module.id) return m;
+            const existingLesson = m.lesson;
+            const nextLesson = existingLesson
+              ? {
+                  ...existingLesson,
+                  shortNotes: result.shortNotes,
+                  shortNotesMeta: {
+                    chapterOverview: result.chapterOverview,
+                    mustRememberFormulas: result.mustRememberFormulas,
+                    examTraps: result.examTraps,
+                    generatedAt: result.generatedAt,
+                  },
+                }
+              : {
+                  summary: result.chapterOverview || m.subtitle,
+                  concepts: m.concepts.map((c) => ({
+                    heading: c,
+                    explanation: m.whyItMatters,
+                  })),
+                  shortNotes: result.shortNotes,
+                  shortNotesMeta: {
+                    chapterOverview: result.chapterOverview,
+                    mustRememberFormulas: result.mustRememberFormulas,
+                    examTraps: result.examTraps,
+                    generatedAt: result.generatedAt,
+                  },
+                  workedExample: {
+                    prompt: `Key exam application for ${m.title}`,
+                    steps: m.objectives,
+                    takeaway: m.whyItMatters,
+                  },
+                  recallCheck: {
+                    question: `Which core focus is central to ${m.title}?`,
+                    options: [
+                      m.concepts[0] || m.title,
+                      'Unrelated topic',
+                      'Optional footnote only',
+                      'None of the above',
+                    ],
+                    correctIndex: 0,
+                    explanation: `${m.concepts[0] || m.title} is a core concept of this chapter.`,
+                  },
+                };
+            return { ...m, lesson: nextLesson };
+          }),
+          updatedAt: new Date().toISOString(),
+        };
+        updatedPathToPersist = updatedPath;
+        return {
+          ...p,
+          paths: {
+            ...p.paths,
+            [subject]: updatedPath,
+          },
+        };
+      });
+      if (updatedPathToPersist) {
+        persistPathIfAuthenticated(updatedPathToPersist);
+      }
+    } catch (err) {
+      setShortNotesError(
+        err instanceof Error ? err.message : 'Unable to generate exam-perfect short notes.'
+      );
+    } finally {
+      setIsLoadingShortNotes(false);
     }
   };
 
@@ -946,15 +1150,17 @@ export default function App() {
       const questions = await generateQuizApi({
         classLevel: activeProfile.classLevel,
         syllabus: activeProfile.syllabus,
-        language: activeProfile.language,
+        language: DEFAULT_LANGUAGE,
         subject,
         moduleTitle: module.title,
         concepts: module.concepts,
         count: 50,
       });
 
-      const currentPath = activeProfile.paths[subject];
-      if (currentPath) {
+      let updatedPathToPersist: SubjectPath | null = null;
+      updateActiveProfile((p) => {
+        const currentPath = p.paths[subject];
+        if (!currentPath) return p;
         const updatedPath: SubjectPath = {
           ...currentPath,
           modules: currentPath.modules.map((m) =>
@@ -962,14 +1168,17 @@ export default function App() {
           ),
           updatedAt: new Date().toISOString(),
         };
-        updateActiveProfile((p) => ({
+        updatedPathToPersist = updatedPath;
+        return {
           ...p,
           paths: {
             ...p.paths,
             [subject]: updatedPath,
           },
-        }));
-        persistPathIfAuthenticated(updatedPath);
+        };
+      });
+      if (updatedPathToPersist) {
+        persistPathIfAuthenticated(updatedPathToPersist);
       }
     } catch (err) {
       setQuizError(err instanceof Error ? err.message : 'Unable to generate quiz.');
@@ -987,51 +1196,121 @@ export default function App() {
     const nextCompletedDates = passedModule
       ? recordModuleCompletionDate(activeProfile.completedDates)
       : activeProfile.completedDates ?? [];
+    const nextDailyStudyLog = addDailyStudyMinutes(activeProfile.dailyStudyLog, 15);
 
     updateActiveProfile((p) => ({
       ...p,
       completedDates: nextCompletedDates,
+      dailyStudyLog: nextDailyStudyLog,
       paths: {
         ...p.paths,
         [subject]: updatedPath,
       },
     }));
     persistPathIfAuthenticated(updatedPath);
-    if (passedModule) {
-      persistCompletedDatesIfAuthenticated(nextCompletedDates);
+    persistDailyStudyLogIfAuthenticated(
+      nextDailyStudyLog,
+      passedModule ? nextCompletedDates : undefined
+    );
+  };
+
+  const handleLogStudyMinutes = (minutesToAdd: number) => {
+    if (!activeProfile) return;
+    const cleanMinutes = Math.max(1, Math.round(Number(minutesToAdd) || 0));
+    const todayKey = toLocalDateKey();
+    const prevTodayMinutes = getMinutesForDate(
+      activeProfile.dailyStudyLog,
+      activeProfile.completedDates,
+      activeProfile.dailyMinutes,
+      todayKey
+    );
+    const nextDailyStudyLog = addDailyStudyMinutes(activeProfile.dailyStudyLog, cleanMinutes);
+    const nextTodayMinutes = nextDailyStudyLog[todayKey] ?? prevTodayMinutes + cleanMinutes;
+    const reachedGoal = nextTodayMinutes >= activeProfile.dailyMinutes;
+    const justCrossedGoal =
+      prevTodayMinutes < activeProfile.dailyMinutes && reachedGoal;
+
+    const nextCompletedDates = reachedGoal
+      ? recordModuleCompletionDate(activeProfile.completedDates)
+      : activeProfile.completedDates ?? [];
+
+    updateActiveProfile((p) => ({
+      ...p,
+      dailyStudyLog: nextDailyStudyLog,
+      completedDates: nextCompletedDates,
+    }));
+
+    persistDailyStudyLogIfAuthenticated(
+      nextDailyStudyLog,
+      reachedGoal ? nextCompletedDates : undefined
+    );
+
+    if (justCrossedGoal) {
+      setCelebration({
+        id: `daily-target-hit-${todayKey}-${Date.now()}`,
+        title: `Daily ${activeProfile.dailyMinutes}-Minute Target Hit!`,
+        subtitle: `You logged ${nextTodayMinutes} minutes today and kept your study momentum strong.`,
+        kind: 'streak_milestone',
+        tier: 'gold',
+      });
     }
   };
 
   const handleLogDailyStudyGoal = () => {
     if (!activeProfile) return;
+    const todayKey = toLocalDateKey();
+    const currentTodayMinutes = getMinutesForDate(
+      activeProfile.dailyStudyLog,
+      activeProfile.completedDates,
+      activeProfile.dailyMinutes,
+      todayKey
+    );
+    const neededMinutes = Math.max(0, activeProfile.dailyMinutes - currentTodayMinutes);
+    const nextDailyStudyLog =
+      neededMinutes > 0
+        ? addDailyStudyMinutes(activeProfile.dailyStudyLog, neededMinutes)
+        : activeProfile.dailyStudyLog ?? { [todayKey]: activeProfile.dailyMinutes };
     const nextCompletedDates = recordModuleCompletionDate(activeProfile.completedDates);
+
     updateActiveProfile((p) => ({
       ...p,
+      dailyStudyLog: nextDailyStudyLog,
       completedDates: nextCompletedDates,
     }));
-    persistCompletedDatesIfAuthenticated(nextCompletedDates);
+    persistDailyStudyLogIfAuthenticated(nextDailyStudyLog, nextCompletedDates);
   };
 
   const handleUpdateTimetable = (slots: TimetableSlot[]) => {
-    const prevCompletedCount = (activeProfile?.timetable ?? []).filter((s) => s.completed).length;
-    const nextCompletedCount = slots.filter((s) => s.completed).length;
-    const justCompletedSlot = nextCompletedCount > prevCompletedCount;
+    const prevCompletedIds = new Set(
+      (activeProfile?.timetable ?? []).filter((s) => s.completed).map((s) => s.id)
+    );
+    const newlyCompletedSlots = slots.filter((s) => s.completed && !prevCompletedIds.has(s.id));
+    const justCompletedSlot = newlyCompletedSlots.length > 0;
+    const addedSlotMinutes = newlyCompletedSlots.reduce(
+      (sum, slot) => sum + (Number(slot.durationMinutes) || 20),
+      0
+    );
     const nextCompletedDates =
       justCompletedSlot && activeProfile
         ? recordModuleCompletionDate(activeProfile.completedDates)
         : activeProfile?.completedDates ?? [];
+    const nextDailyStudyLog =
+      justCompletedSlot && activeProfile && addedSlotMinutes > 0
+        ? addDailyStudyMinutes(activeProfile.dailyStudyLog, addedSlotMinutes)
+        : activeProfile?.dailyStudyLog ?? {};
 
     updateActiveProfile((p) => ({
       ...p,
       timetable: slots,
       completedDates: justCompletedSlot ? nextCompletedDates : p.completedDates,
+      dailyStudyLog: justCompletedSlot ? nextDailyStudyLog : p.dailyStudyLog,
     }));
     if (firebaseUser) {
       saveStudentTimetableDoc(firebaseUser.uid, slots).catch((err) => {
         console.error('Failed to sync timetable:', err);
       });
       if (justCompletedSlot) {
-        persistCompletedDatesIfAuthenticated(nextCompletedDates);
+        persistDailyStudyLogIfAuthenticated(nextDailyStudyLog, nextCompletedDates);
       }
     }
   };
@@ -1100,7 +1379,7 @@ export default function App() {
         studentName: activeProfile.name,
         classLevel: activeProfile.classLevel,
         syllabus: activeProfile.syllabus,
-        language: activeProfile.language,
+        language: DEFAULT_LANGUAGE,
         subject,
         moduleTitle,
         goal: activeProfile.goal,
@@ -1617,13 +1896,13 @@ export default function App() {
         resolvedTheme={resolvedTheme}
         onToggleTheme={handleToggleTheme}
         onSelectView={setActiveView}
-        onChangeLanguage={handleChangeLanguage}
         onOpenAlerts={() => {
           setAlertPrefillTopic(null);
           setIsAlertsDrawerOpen(true);
         }}
         onOpenSubscription={() => setIsSubscriptionModalOpen(true)}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
+        onOpenTutorial={() => setIsTutorialOpen(true)}
         onLoadSample={handleLoadSample}
         onOpenAuth={() => {
           setGuestMode(false);
@@ -1637,7 +1916,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1">
+      <div className="flex-1 pb-20 md:pb-0">
         {!authReady || isLoadingCloudProfile ? (
           <main className="max-w-3xl mx-auto px-4 py-24 text-center space-y-3">
             <Loader2 className="w-6 h-6 animate-spin text-[#0284C7] dark:text-sky-400 mx-auto" aria-hidden="true" />
@@ -1678,6 +1957,7 @@ export default function App() {
               setActiveSubject(subject);
               setSelectedModuleId(moduleId);
               setLessonError(null);
+              setShortNotesError(null);
               setActiveView('study');
             }}
             onOpenQuiz={(subject, moduleId) => {
@@ -1689,10 +1969,14 @@ export default function App() {
             onToggleMastery={handleToggleMastery}
             onAdaptSubjectPath={(subject, note) => handleAdaptOrGeneratePath(subject, note)}
             onGenerateMissingPath={(subject) => handleAdaptOrGeneratePath(subject)}
+            onAddCustomChapter={handleAddCustomChapter}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onOpenSubscription={() => setIsSubscriptionModalOpen(true)}
+            onOpenTutorial={() => setIsTutorialOpen(true)}
+            isTutorialCompleted={tutorialCompletedVersion >= 0 && hasCompletedAppTutorial(activeProfile.id)}
             onScheduleTopicAlert={handleScheduleTopicAlertFromPath}
             onLogDailyStudyGoal={handleLogDailyStudyGoal}
+            onLogStudyMinutes={handleLogStudyMinutes}
             onTriggerCelebration={(payload) => setCelebration(payload)}
             syllabusSyncRecord={syllabusSyncRecord}
             autoUpdateSyllabusEnabled={autoUpdateSyllabusEnabled}
@@ -1709,12 +1993,16 @@ export default function App() {
             activeModuleId={selectedModuleId}
             isLoadingLesson={isLoadingLesson}
             lessonError={lessonError}
+            isLoadingShortNotes={isLoadingShortNotes}
+            shortNotesError={shortNotesError}
             onSelectSubjectAndModule={(subject, moduleId) => {
               setActiveSubject(subject);
               setSelectedModuleId(moduleId);
               setLessonError(null);
+              setShortNotesError(null);
             }}
             onGenerateLesson={handleGenerateLesson}
+            onGenerateShortNotes={handleGenerateShortNotes}
             onToggleMastery={handleToggleMastery}
             onSaveModuleNotes={handleSaveModuleNotes}
             onGoToPractice={(subject, moduleId) => {
@@ -1831,7 +2119,14 @@ export default function App() {
 
       <footer className="border-t border-[var(--pw-border)] bg-[var(--pw-surface)] mt-12 transition-colors duration-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>Pathwise · Personalized AI Study Companion</span>
+          <span className="inline-flex items-center gap-2">
+            <img
+              src="/assets/aistudio/Pathwise_6bcbd80f.jpeg"
+              alt="Pathwise logo"
+              className="w-5 h-5 rounded object-cover object-center bg-black shrink-0"
+            />
+            <span>Pathwise · Personalized AI Study Companion</span>
+          </span>
           <span>
             {firebaseUser
               ? `Signed in securely as ${firebaseUser.email}`
@@ -1860,6 +2155,32 @@ export default function App() {
           onSignOut={handleSignOut}
           onSignInToSync={handleGoogleSignIn}
           onOpenSubscription={() => setIsSubscriptionModalOpen(true)}
+          onOpenTutorial={() => setIsTutorialOpen(true)}
+        />
+      )}
+
+      {isTutorialOpen && (
+        <AppTutorialModal
+          profile={activeProfile}
+          isCompleted={tutorialCompletedVersion >= 0 && hasCompletedAppTutorial(activeProfile?.id)}
+          onClose={() => setIsTutorialOpen(false)}
+          onComplete={() => {
+            markAppTutorialCompleted(activeProfile?.id);
+            setTutorialCompletedVersion((v) => v + 1);
+          }}
+          onNavigateView={(view, focusSectionId) => {
+            setActiveView(view);
+            if (focusSectionId) {
+              window.setTimeout(() => {
+                document
+                  .querySelector(`[data-testid="${focusSectionId}"]`)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }, 80);
+            }
+          }}
+          onOpenSubscription={
+            activeProfile ? () => setIsSubscriptionModalOpen(true) : undefined
+          }
         />
       )}
 

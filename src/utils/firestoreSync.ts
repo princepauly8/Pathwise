@@ -29,6 +29,7 @@ import {
   ensureStudentSubscription,
 } from './subscription';
 import { ensureReminderSettings } from './studyAlerts';
+import { sanitizeDailyStudyLog } from './dailyStudyGoal';
 
 export function toSubjectKey(subject: string): string {
   const slug = subject
@@ -67,14 +68,18 @@ function sanitizeSubscriptionForFirestore(
   const validAmount =
     safe.amountInr === 0 && cleanReferral === 'PRINCE'
       ? 0
-      : safe.amountInr === 100 && safe.status === 'active'
-        ? 100
-        : SUBSCRIPTION_PRICE_INR;
+      : safe.amountInr === 150 && cleanReferral === 'PATHWISE'
+        ? 150
+        : safe.amountInr === 100 && safe.status === 'active'
+          ? 100
+          : SUBSCRIPTION_PRICE_INR;
 
-  const planId =
-    safe.planId === 'scholar_7yr_100inr' && safe.status === 'active'
-      ? 'scholar_7yr_100inr'
-      : SUBSCRIPTION_PLAN_ID;
+  const isLegacyPlan =
+    safe.status === 'active' &&
+    (safe.planId === 'scholar_7yr_200inr' || safe.planId === 'scholar_7yr_100inr');
+
+  const planId = isLegacyPlan ? safe.planId : SUBSCRIPTION_PLAN_ID;
+  const durationYears = isLegacyPlan ? 7 : SUBSCRIPTION_DURATION_YEARS;
 
   const payload: Record<string, unknown> = {
     planId,
@@ -83,7 +88,7 @@ function sanitizeSubscriptionForFirestore(
     trialEndsAt: clampString(safe.trialEndsAt, 40),
     amountInr: validAmount,
     currency: SUBSCRIPTION_CURRENCY,
-    durationYears: SUBSCRIPTION_DURATION_YEARS,
+    durationYears,
   };
 
   if (safe.subscribedAt) {
@@ -215,6 +220,7 @@ export async function loadStudentWorkspaceFromFirestore(
           summary: String(y.summary ?? ''),
           keyTakeaways: Array.isArray(y.keyTakeaways) ? y.keyTakeaways : [],
           questions: Array.isArray(y.questions) ? y.questions : [],
+          importantQuestions: Array.isArray(y.importantQuestions) ? y.importantQuestions : [],
           bestQuizScore: typeof y.bestQuizScore === 'number' ? y.bestQuizScore : undefined,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -250,6 +256,11 @@ export async function loadStudentWorkspaceFromFirestore(
       dailyMinutes: data.dailyMinutes ?? 45,
       timetable: Array.isArray(data.timetable) ? data.timetable : undefined,
       completedDates: sanitizeCompletedDates(data.completedDates),
+      dailyStudyLog: sanitizeDailyStudyLog(
+        data.dailyStudyLog && typeof data.dailyStudyLog === 'object'
+          ? (data.dailyStudyLog as Record<string, number>)
+          : undefined
+      ),
       youtubeClasses,
       subscription: loadedSubscription,
       reminders: ensureReminderSettings(
@@ -280,6 +291,7 @@ export async function createOrUpdateStudentAccountDoc(
     dailyMinutes: StudentProfile['dailyMinutes'];
     timetable?: TimetableSlot[];
     completedDates?: string[];
+    dailyStudyLog?: Record<string, number>;
     subscription?: StudentSubscription;
     reminders?: StudyReminderSettings;
   }
@@ -308,6 +320,7 @@ export async function createOrUpdateStudentAccountDoc(
         dailyMinutes: profile.dailyMinutes,
         timetable: sanitizeTimetable(profile.timetable),
         completedDates: sanitizeCompletedDates(profile.completedDates),
+        dailyStudyLog: sanitizeDailyStudyLog(profile.dailyStudyLog),
         subscription: sanitizeSubscriptionForFirestore(profile.subscription),
         reminders: sanitizeRemindersForFirestore(profile.reminders),
         createdAt: serverTimestamp(),
@@ -346,7 +359,10 @@ export async function saveStudentThemeDoc(
   const safeTheme: ThemePreference =
     theme === 'dark' || theme === 'system' ? theme : 'light';
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       theme: safeTheme,
       updatedAt: serverTimestamp(),
     });
@@ -360,7 +376,10 @@ export async function saveStudentLanguageDoc(uid: string, language: string): Pro
   const cleanLang = clampString(language || 'English', 60);
   if (cleanLang.length < 2) return;
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       language: cleanLang,
       updatedAt: serverTimestamp(),
     });
@@ -375,7 +394,10 @@ export async function saveStudentTimetableDoc(
 ): Promise<void> {
   const path = `students/${uid}`;
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       timetable: sanitizeTimetable(timetable),
       updatedAt: serverTimestamp(),
     });
@@ -390,10 +412,36 @@ export async function saveStudentCompletedDatesDoc(
 ): Promise<void> {
   const path = `students/${uid}`;
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       completedDates: sanitizeCompletedDates(completedDates),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveStudentDailyStudyLogDoc(
+  uid: string,
+  dailyStudyLog: Record<string, number>,
+  completedDates?: string[]
+): Promise<void> {
+  const path = `students/${uid}`;
+  try {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    const payload: Record<string, unknown> = {
+      dailyStudyLog: sanitizeDailyStudyLog(dailyStudyLog),
+      updatedAt: serverTimestamp(),
+    };
+    if (Array.isArray(completedDates)) {
+      payload.completedDates = sanitizeCompletedDates(completedDates);
+    }
+    await updateDoc(docRef, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -405,7 +453,10 @@ export async function saveStudentSubscriptionDoc(
 ): Promise<void> {
   const path = `students/${uid}`;
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       subscription: sanitizeSubscriptionForFirestore(subscription),
       updatedAt: serverTimestamp(),
     });
@@ -420,7 +471,10 @@ export async function saveStudentRemindersDoc(
 ): Promise<void> {
   const path = `students/${uid}`;
   try {
-    await updateDoc(doc(db, 'students', uid), {
+    const docRef = doc(db, 'students', uid);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    await updateDoc(docRef, {
       reminders: sanitizeRemindersForFirestore(reminders),
       updatedAt: serverTimestamp(),
     });
@@ -440,7 +494,7 @@ export async function saveSubjectPathDoc(
   // Strip undefined properties recursively and clamp personal notes for Firestore compatibility
   const cleanModules = JSON.parse(
     JSON.stringify(
-      subjectPath.modules.slice(0, 8).map((mod) => ({
+      subjectPath.modules.slice(0, 30).map((mod) => ({
         ...mod,
         ...(typeof mod.studentNotes === 'string'
           ? { studentNotes: mod.studentNotes.slice(0, 6000) }
@@ -539,6 +593,9 @@ export async function saveYouTubeClassDoc(uid: string, item: YouTubeClassItem): 
     .filter(Boolean)
     .slice(0, 8);
   const cleanQuestions = JSON.parse(JSON.stringify((item.questions ?? []).slice(0, 60)));
+  const cleanImportantQuestions = JSON.parse(
+    JSON.stringify((item.importantQuestions ?? []).slice(0, 15))
+  );
   const cleanScore =
     typeof item.bestQuizScore === 'number'
       ? Math.max(0, Math.min(100, Math.round(item.bestQuizScore)))
@@ -559,6 +616,7 @@ export async function saveYouTubeClassDoc(uid: string, item: YouTubeClassItem): 
         summary: clampString(item.summary || '', 1200),
         keyTakeaways: cleanTakeaways,
         questions: cleanQuestions,
+        importantQuestions: cleanImportantQuestions,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -575,6 +633,7 @@ export async function saveYouTubeClassDoc(uid: string, item: YouTubeClassItem): 
         summary: clampString(item.summary || '', 1200),
         keyTakeaways: cleanTakeaways,
         questions: cleanQuestions,
+        importantQuestions: cleanImportantQuestions,
         updatedAt: serverTimestamp(),
       };
       if (cleanScore !== undefined) {

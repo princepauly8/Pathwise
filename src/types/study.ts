@@ -63,6 +63,12 @@ export interface LessonContent {
   summary: string;
   concepts: LessonConcept[];
   shortNotes?: string[];
+  shortNotesMeta?: {
+    chapterOverview?: string;
+    mustRememberFormulas?: string[];
+    examTraps?: string[];
+    generatedAt?: string;
+  };
   studyShortcuts?: StudyShortcut[];
   visualDiagram?: VisualDiagram;
   revisionCards?: RevisionCard[];
@@ -215,6 +221,14 @@ export interface YouTubeQuizQuestion extends QuizQuestion {
   timestampHint?: string;
 }
 
+export interface YouTubeImportantQuestion {
+  id: string;
+  question: string;
+  marks: number;
+  modelAnswer: string;
+  topicTag: string;
+}
+
 export interface YouTubeClassItem {
   id: string;
   videoId: string;
@@ -228,13 +242,14 @@ export interface YouTubeClassItem {
   summary: string;
   keyTakeaways: string[];
   questions: YouTubeQuizQuestion[];
+  importantQuestions?: YouTubeImportantQuestion[];
   bestQuizScore?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface StudentSubscription {
-  planId: 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
+  planId: 'scholar_2yr_200inr' | 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
   status: 'trial' | 'active' | 'expired';
   trialStartedAt: string;
   trialEndsAt: string;
@@ -242,7 +257,7 @@ export interface StudentSubscription {
   expiresAt?: string;
   amountInr: number;
   currency: 'INR';
-  durationYears: 7;
+  durationYears: 2 | 7;
   paymentMethod?: string;
   receiptId?: string;
   referralCode?: string;
@@ -301,6 +316,7 @@ export interface StudentProfile {
   tutorHistory: Record<string, TutorMessage[]>;
   timetable?: TimetableSlot[];
   completedDates?: string[];
+  dailyStudyLog?: Record<string, number>;
   youtubeClasses?: YouTubeClassItem[];
   subscription?: StudentSubscription;
   reminders?: StudyReminderSettings;

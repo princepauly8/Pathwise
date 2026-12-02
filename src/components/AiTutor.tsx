@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { StudentProfile, TutorMediaPayload, TutorMessage } from '../types/study';
+import { formatChapterNumber } from '../utils/learningPath';
 import { RichText } from './RichText';
 
 interface AiTutorProps {
@@ -160,7 +161,21 @@ export const AiTutor: React.FC<AiTutorProps> = ({
   const discardRecordingRef = useRef<boolean>(false);
 
   const currentPath = profile.paths[activeSubject];
+  const [selectedModuleId, setSelectedModuleId] = useState<string>(activeModuleId ?? '');
+
+  useEffect(() => {
+    const modules = currentPath?.modules ?? [];
+    if (activeModuleId && modules.some((m) => m.id === activeModuleId)) {
+      setSelectedModuleId(activeModuleId);
+      return;
+    }
+    const fallback =
+      modules.find((m) => m.status === 'in_progress') ?? modules[0];
+    setSelectedModuleId(fallback?.id ?? '');
+  }, [activeSubject, activeModuleId, currentPath?.modules]);
+
   const activeModule =
+    currentPath?.modules.find((m) => m.id === selectedModuleId) ??
     currentPath?.modules.find((m) => m.id === activeModuleId) ??
     currentPath?.modules.find((m) => m.status === 'in_progress') ??
     currentPath?.modules[0];
@@ -458,15 +473,42 @@ export const AiTutor: React.FC<AiTutorProps> = ({
     }
   };
 
-  const starterPrompts = activeModule
+  const quickActions = activeModule
     ? [
-        `Explain the core intuition behind "${activeModule.title}" for ${profile.classLevel} (${profile.syllabus}).`,
-        `Walk me through one step-by-step practice problem on ${activeModule.concepts[0] ?? activeModule.title}.`,
-        `What are the most common ${profile.syllabus} exam mistakes students make in ${activeModule.title}?`,
+        {
+          label: 'Explain simply',
+          prompt: `Explain "${activeModule.title}" simply in 4 easy points.`,
+        },
+        {
+          label: 'Key formulas',
+          prompt: `List the key formulas or main rules for "${activeModule.title}".`,
+        },
+        {
+          label: 'Solve 1 example',
+          prompt: `Solve 1 short exam-style example from "${activeModule.title}" step by step.`,
+        },
+        {
+          label: 'Exam tips',
+          prompt: `Give 3 quick ${profile.syllabus} exam tips and common traps in "${activeModule.title}".`,
+        },
       ]
     : [
-        `Give me a concise study roadmap for ${profile.classLevel} ${profile.syllabus} ${activeSubject}.`,
-        `Quiz me on a foundational concept in ${activeSubject}.`,
+        {
+          label: 'Explain simply',
+          prompt: `Give me a simple overview of ${profile.classLevel} ${activeSubject}.`,
+        },
+        {
+          label: 'Key formulas',
+          prompt: `List the most important formulas or core rules in ${activeSubject}.`,
+        },
+        {
+          label: 'Solve 1 example',
+          prompt: `Walk me through 1 quick ${activeSubject} example step by step.`,
+        },
+        {
+          label: 'Exam tips',
+          prompt: `Give 3 fast ${profile.syllabus} exam tips for ${activeSubject}.`,
+        },
       ];
 
   const canSend = !isThinking && !isRecording && (Boolean(draft.trim()) || Boolean(attachedPhoto) || Boolean(attachedAudio));
@@ -505,36 +547,29 @@ export const AiTutor: React.FC<AiTutorProps> = ({
 
   return (
     <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header & Subject Scope */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      {/* Header & Subject/Chapter Scope */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             AI Study Tutor <span aria-hidden="true">·</span>{' '}
             <span className="text-[#0284C7] dark:text-sky-400">{profile.syllabus}</span>{' '}
             <span aria-hidden="true">·</span> {profile.classLevel}{' '}
             <span aria-hidden="true">·</span> {activeSubject}
-            {profile.language && profile.language !== 'English' ? (
-              <>
-                {' '}
-                <span aria-hidden="true">·</span>{' '}
-                <span className="text-[#0284C7] dark:text-sky-400">{profile.language}</span>
-              </>
-            ) : null}
             {activeModule ? (
               <>
                 {' '}
-                <span aria-hidden="true">·</span> {activeModule.title}
+                <span aria-hidden="true">·</span> Ch {formatChapterNumber(activeModule.order)}: {activeModule.title}
               </>
             ) : null}
           </p>
           <h1 className="font-display text-3xl font-semibold text-[#0F172A] dark:text-slate-100">
-            Buddy
+            Buddy AI
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <label htmlFor="tutor-subject-select" className="text-xs font-medium text-slate-600 dark:text-slate-400">
-            Subject:
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label htmlFor="tutor-subject-select" className="sr-only">
+            Subject
           </label>
           <select
             id="tutor-subject-select"
@@ -548,6 +583,27 @@ export const AiTutor: React.FC<AiTutorProps> = ({
               </option>
             ))}
           </select>
+
+          {currentPath && currentPath.modules.length > 0 && (
+            <>
+              <label htmlFor="tutor-chapter-select" className="sr-only">
+                Chapter
+              </label>
+              <select
+                id="tutor-chapter-select"
+                data-testid="tutor-chapter-select"
+                value={activeModule?.id ?? ''}
+                onChange={(e) => setSelectedModuleId(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-[#0F172A] dark:text-slate-100 max-w-[230px]"
+              >
+                {currentPath.modules.map((mod) => (
+                  <option key={mod.id} value={mod.id}>
+                    Ch {formatChapterNumber(mod.order)}: {mod.title}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
       </div>
 
@@ -555,28 +611,26 @@ export const AiTutor: React.FC<AiTutorProps> = ({
       <section className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl flex flex-col min-h-[500px] max-h-[74vh]">
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {messages.length === 0 ? (
-            <div className="py-4 space-y-5 max-w-2xl">
+            <div className="py-4 space-y-5 max-w-xl">
               <div className="space-y-1.5">
                 <h2 className="font-display text-xl font-semibold text-[#0F172A] dark:text-slate-100">
-                  Ask Buddy anything about {profile.classLevel} {profile.syllabus} {activeSubject}
+                  Ask Buddy AI — fast, clear answers
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Type a doubt, snap a photo of your notebook or textbook question with the{' '}
-                  <strong>Camera</strong>, or speak your question in{' '}
-                  <strong>{profile.language || 'any language'}</strong> with the{' '}
-                  <strong>Microphone</strong>.
+                  Tap a quick chip below, type a short doubt, snap a photo with{' '}
+                  <strong>Camera</strong>, or ask by voice with the <strong>Mic</strong>.
                 </p>
               </div>
-              <div className="space-y-2">
-                {starterPrompts.map((prompt, idx) => (
+              <div className="flex flex-wrap gap-2" data-testid="buddy-quick-chips">
+                {quickActions.map((item) => (
                   <button
-                    key={idx}
+                    key={item.label}
                     type="button"
-                    onClick={() => onSendMessage(activeSubject, prompt, activeModule?.title)}
+                    onClick={() => onSendMessage(activeSubject, item.prompt, activeModule?.title)}
                     disabled={isThinking}
-                    className="block w-full text-left px-4 py-3 text-sm text-slate-700 dark:text-slate-200 bg-[#F8FAFC] dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-[#F8FAFC] dark:bg-slate-800/70 hover:bg-sky-50 dark:hover:bg-sky-950/50 hover:border-[#0284C7] dark:hover:border-sky-400 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
                   >
-                    {prompt}
+                    {item.label}
                   </button>
                 ))}
               </div>
@@ -590,7 +644,7 @@ export const AiTutor: React.FC<AiTutorProps> = ({
                 }`}
               >
                 <span className="text-xs text-slate-400 dark:text-slate-500 mb-1">
-                  {msg.role === 'student' ? profile.name.split(' ')[0] : 'Buddy'}
+                  {msg.role === 'student' ? profile.name.split(' ')[0] : 'Buddy AI'}
                 </span>
                 <div
                   className={`max-w-2xl rounded-xl px-4 py-3.5 space-y-2.5 ${
@@ -628,7 +682,7 @@ export const AiTutor: React.FC<AiTutorProps> = ({
           {isThinking && (
             <div className="flex items-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
-              <span>Buddy is preparing a {profile.classLevel} explanation...</span>
+              <span>Buddy AI is answering...</span>
             </div>
           )}
 
@@ -841,18 +895,18 @@ export const AiTutor: React.FC<AiTutorProps> = ({
           </div>
         )}
 
-        {/* Starter quick prompts when chat already started */}
+        {/* 1-tap quick chips when chat already started */}
         {messages.length > 0 && !isCameraOpen && !isRecording && (
-          <div className="px-6 py-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto">
-            {starterPrompts.slice(0, 2).map((p, idx) => (
+          <div className="px-4 sm:px-6 py-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto">
+            {quickActions.map((item) => (
               <button
-                key={idx}
+                key={item.label}
                 type="button"
                 disabled={isThinking}
-                onClick={() => onSendMessage(activeSubject, p, activeModule?.title)}
-                className="text-xs text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md px-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => onSendMessage(activeSubject, item.prompt, activeModule?.title)}
+                className="text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-[#0284C7] dark:hover:text-sky-400 bg-slate-50 dark:bg-slate-800/70 hover:bg-sky-50 dark:hover:bg-sky-950/50 border border-slate-200 dark:border-slate-700 rounded-md px-3 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {p}
+                {item.label}
               </button>
             ))}
           </div>
@@ -915,7 +969,7 @@ export const AiTutor: React.FC<AiTutorProps> = ({
           </button>
 
           <label htmlFor="tutor-question-input" className="sr-only">
-            Ask Buddy your study question
+            Ask Buddy AI your study question
           </label>
           <input
             id="tutor-question-input"
@@ -924,8 +978,8 @@ export const AiTutor: React.FC<AiTutorProps> = ({
             onChange={(e) => setDraft(e.target.value)}
             placeholder={
               attachedPhoto || attachedAudio
-                ? 'Add an optional note, or click Ask Buddy to send...'
-                : `Ask Buddy a ${activeSubject} question, snap a photo, or tap the mic...`
+                ? 'Add an optional note, or tap Ask...'
+                : `Ask Buddy AI anything about ${activeModule ? activeModule.title : activeSubject}...`
             }
             className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0284C7] dark:focus:border-sky-500"
           />
@@ -933,11 +987,11 @@ export const AiTutor: React.FC<AiTutorProps> = ({
           <button
             type="submit"
             disabled={!canSend}
-            aria-label="Send question to Buddy"
+            aria-label="Send question to Buddy AI"
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Send className="w-4 h-4" aria-hidden="true" />
-            Ask Buddy
+            Ask Buddy AI
           </button>
         </form>
       </section>

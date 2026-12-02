@@ -10,18 +10,47 @@ import { attachStudyRoomWebSocket } from './server/studyRooms.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SUBSCRIPTION_PLAN_ID = 'scholar_7yr_200inr' as const;
+const SUBSCRIPTION_PLAN_ID = 'scholar_2yr_200inr' as const;
 const SUBSCRIPTION_AMOUNT_INR = 200 as const;
 const SUBSCRIPTION_AMOUNT_PAISE = 20000 as const;
-const SUBSCRIPTION_DURATION_YEARS = 7 as const;
+const SUBSCRIPTION_DURATION_YEARS = 2 as const;
 const FREE_REFERRAL_CODE = 'PRINCE' as const;
+const PATHWISE_DISCOUNT_CODE = 'PATHWISE' as const;
+const PATHWISE_DISCOUNT_AMOUNT_INR = 150 as const;
+const PATHWISE_DISCOUNT_AMOUNT_PAISE = 15000 as const;
 const SUBSCRIPTION_SIGNING_KEY =
   process.env.SUBSCRIPTION_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
-function signOrderPayload(orderId: string, studentId: string): string {
+function resolveDiscountPricing(rawCode: unknown): {
+  amountInr: number;
+  amountPaise: number;
+  referralCode?: string;
+} {
+  const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+  if (code === PATHWISE_DISCOUNT_CODE) {
+    return {
+      amountInr: PATHWISE_DISCOUNT_AMOUNT_INR,
+      amountPaise: PATHWISE_DISCOUNT_AMOUNT_PAISE,
+      referralCode: PATHWISE_DISCOUNT_CODE,
+    };
+  }
+  return {
+    amountInr: SUBSCRIPTION_AMOUNT_INR,
+    amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+  };
+}
+
+function signOrderPayload(
+  orderId: string,
+  studentId: string,
+  amountInr: number = SUBSCRIPTION_AMOUNT_INR,
+  referralCode: string = ''
+): string {
   return crypto
     .createHmac('sha256', SUBSCRIPTION_SIGNING_KEY)
-    .update(`${orderId}:${studentId}:${SUBSCRIPTION_PLAN_ID}:${SUBSCRIPTION_AMOUNT_INR}:${SUBSCRIPTION_DURATION_YEARS}`)
+    .update(
+      `${orderId}:${studentId}:${SUBSCRIPTION_PLAN_ID}:${amountInr}:${SUBSCRIPTION_DURATION_YEARS}:${referralCode}`
+    )
     .digest('hex');
 }
 
@@ -116,8 +145,8 @@ function isRetryableGeminiError(err: unknown): boolean {
   );
 }
 
-const PRIMARY_TIMEOUT_MS = 16000;
-const FALLBACK_TIMEOUT_MS = 26000;
+const PRIMARY_TIMEOUT_MS = 22000;
+const FALLBACK_TIMEOUT_MS = 32000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -137,7 +166,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 
 async function generateContentWithRetry(
   ai: GoogleGenAI,
-  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  timeoutOverrideMs?: number
 ) {
   const primaryInCooldown = Date.now() < primaryModelCooldownUntil;
   const modelSequence = primaryInCooldown
@@ -148,7 +178,7 @@ async function generateContentWithRetry(
   for (const model of modelSequence) {
     const isPrimary = model === PRIMARY_MODEL;
     const maxAttempts = isPrimary ? 1 : 2;
-    const timeoutMs = isPrimary ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS;
+    const timeoutMs = timeoutOverrideMs ?? (isPrimary ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -259,13 +289,83 @@ function parseModelJson<T>(rawText: string | undefined, fallback: T): T {
   }
 }
 
-function languageInstruction(rawLanguage: unknown): string {
-  const cleanLang = cleanText(rawLanguage, 60);
-  if (!cleanLang || cleanLang.toLowerCase() === 'english') {
-    return 'Respond in clear, natural English.';
-  }
-  return `Respond ENTIRELY in ${cleanLang} using its natural native script (for example, Malayalam script മലയാളം for Malayalam, Devanagari for Hindi, Tamil script for Tamil, etc.). Keep universal mathematical symbols, equations, and chemical/scientific formulas accurate and readable.`;
+const ENGLISH_ONLY_DIRECTIVE =
+  'Respond strictly in clear, natural English. Keep universal mathematical symbols, equations, and chemical/scientific formulas accurate and readable using clean Unicode symbols (x², √, π, Δ, °, θ, →, ≤, ≥).';
+
+function languageInstruction(_rawLanguage?: unknown): string {
+  // Language selection applies exclusively to YouTube class video search; all app content and questions stay in English.
+  return ENGLISH_ONLY_DIRECTIVE;
 }
+
+const shortNotesResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    chapterOverview: { type: Type.STRING },
+    shortNotes: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    mustRememberFormulas: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    examTraps: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ['chapterOverview', 'shortNotes', 'mustRememberFormulas', 'examTraps'],
+};
+
+const singleSubjectPathSchema = {
+  type: Type.OBJECT,
+  properties: {
+    subject: { type: Type.STRING },
+    overview: { type: Type.STRING },
+    focusStrategy: { type: Type.STRING },
+    modules: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          order: { type: Type.INTEGER },
+          stage: { type: Type.STRING },
+          title: { type: Type.STRING },
+          subtitle: { type: Type.STRING },
+          estimatedMinutes: { type: Type.INTEGER },
+          concepts: { type: Type.ARRAY, items: { type: Type.STRING } },
+          objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+          whyItMatters: { type: Type.STRING },
+        },
+        required: [
+          'order',
+          'stage',
+          'title',
+          'subtitle',
+          'estimatedMinutes',
+          'concepts',
+          'objectives',
+          'whyItMatters',
+        ],
+      },
+    },
+  },
+  required: ['subject', 'overview', 'focusStrategy', 'modules'],
+};
+
+const boardMetadataSchema = {
+  type: Type.OBJECT,
+  properties: {
+    academicSession: { type: Type.STRING },
+    boardAuthority: { type: Type.STRING },
+    summary: { type: Type.STRING },
+    highlights: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ['academicSession', 'boardAuthority', 'summary', 'highlights'],
+};
 
 const learningPathResponseSchema = {
   type: Type.OBJECT,
@@ -604,8 +704,21 @@ const youtubeClassQuizSchema = {
         required: ['question', 'options', 'correctIndex', 'explanation', 'conceptTag'],
       },
     },
+    importantQuestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          question: { type: Type.STRING },
+          marks: { type: Type.INTEGER },
+          modelAnswer: { type: Type.STRING },
+          topicTag: { type: Type.STRING },
+        },
+        required: ['question', 'marks', 'modelAnswer', 'topicTag'],
+      },
+    },
   },
-  required: ['summary', 'keyTakeaways', 'questions'],
+  required: ['summary', 'keyTakeaways', 'questions', 'importantQuestions'],
 };
 
 const VALID_STAGES = [
@@ -615,12 +728,152 @@ const VALID_STAGES = [
   'Synthesis & Mastery',
 ] as const;
 
-function normalizeStage(raw: string, index: number): (typeof VALID_STAGES)[number] {
+function normalizeStage(raw: string, index: number, total = 14): (typeof VALID_STAGES)[number] {
   const matched = VALID_STAGES.find(
     (s) => s.toLowerCase() === String(raw ?? '').trim().toLowerCase()
   );
   if (matched) return matched;
-  return VALID_STAGES[Math.min(index, VALID_STAGES.length - 1)];
+  const safeTotal = Math.max(1, total);
+  const bucket = Math.min(
+    VALID_STAGES.length - 1,
+    Math.floor((index / safeTotal) * VALID_STAGES.length)
+  );
+  return VALID_STAGES[bucket];
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+interface RawGeneratedModule {
+  order?: number;
+  stage?: string;
+  title?: string;
+  subtitle?: string;
+  estimatedMinutes?: number;
+  concepts?: string[];
+  objectives?: string[];
+  whyItMatters?: string;
+}
+
+interface RawGeneratedSubjectPath {
+  subject?: string;
+  overview?: string;
+  focusStrategy?: string;
+  modules?: RawGeneratedModule[];
+}
+
+async function generateCompleteSubjectPath(params: {
+  ai: GoogleGenAI;
+  studentName: string;
+  classLevel: string;
+  syllabus: string;
+  subject: string;
+  goalLabel: string;
+  dailyMinutes: number;
+  customNote?: string;
+  adaptationNote?: string;
+  sessionHint?: string;
+}) {
+  const {
+    ai,
+    studentName,
+    classLevel,
+    syllabus,
+    subject,
+    goalLabel,
+    dailyMinutes,
+    customNote,
+    adaptationNote,
+    sessionHint,
+  } = params;
+
+  const prompt = [
+    `Design the COMPLETE official textbook chapter-by-chapter learning roadmap for ONE subject.`,
+    `Student: ${studentName}`,
+    `Class / Level: ${classLevel}`,
+    `Syllabus / Curriculum Board: ${syllabus}`,
+    sessionHint ? `Academic Session: ${sessionHint}` : '',
+    `Subject: ${subject}`,
+    `Learning Goal: ${goalLabel}`,
+    `Daily Study Pace: ${dailyMinutes} minutes/day`,
+    customNote ? `Student Adaptation Request: ${customNote}` : '',
+    '',
+    'Strict Chapter Requirements:',
+    `- ${ENGLISH_ONLY_DIRECTIVE}`,
+    `- Return ALL official syllabus chapters for ${classLevel} ${syllabus} ${subject} in exact sequential textbook order.`,
+    '- Target 14 complete sequential chapters (if the official textbook has more than 14 chapters, include all of them up to 24; if the official textbook has fewer than 14 chapters, expand major multi-topic units into sequential chapter parts so the student gets a comprehensive 14-chapter roadmap).',
+    '- Distribute chapters progressively across the 4 stages in English: "Foundations" (early chapters), "Core Mechanics" (middle chapters), "Applied Practice" (application chapters), and "Synthesis & Mastery" (final advanced chapters).',
+    '- Keep "subject" matching the exact requested subject name.',
+    '- For every chapter provide: crisp official chapter title, 1-line subtitle (under 140 chars), estimatedMinutes (20-45), 3 core concepts, 2-3 clear learning objectives, and a concise 1-line whyItMatters.',
+    '- Keep overview and focusStrategy crisp (under 200 characters each).',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const response = await generateContentWithRetry(
+    ai,
+    {
+      contents: prompt,
+      config: {
+        systemInstruction: `You are an expert academic curriculum designer specializing in complete official textbook syllabi (CBSE/NCERT, ICSE/ISC, State Boards, IB, IGCSE, and Competitive Exams). Output clean, accurate JSON with all 14+ chapters in exact order. ${ENGLISH_ONLY_DIRECTIVE}`,
+        responseMimeType: 'application/json',
+        responseSchema: singleSubjectPathSchema,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    },
+    45000
+  );
+
+  const parsed = parseModelJson<RawGeneratedSubjectPath>(response.text, {});
+  const rawModules = Array.isArray(parsed.modules) ? parsed.modules.slice(0, 30) : [];
+  const totalMods = rawModules.length;
+  const now = new Date().toISOString();
+  const slug = subject.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+  return {
+    subject,
+    overview:
+      cleanText(parsed.overview, 580) ||
+      `Complete ${syllabus} ${classLevel} ${subject} chapter-by-chapter syllabus roadmap.`,
+    focusStrategy:
+      cleanText(parsed.focusStrategy, 580) ||
+      `Progress sequentially through all ${totalMods || 14} chapters with concept mastery, short notes, and 50-question drills.`,
+    adaptationNote: adaptationNote || (customNote ? cleanText(customNote, 280) : undefined),
+    generatedByAi: true,
+    updatedAt: now,
+    modules: rawModules.map((m, idx) => ({
+      id: `${slug}-${idx + 1}-${Date.now()}`,
+      order: idx + 1,
+      stage: normalizeStage(m.stage ?? '', idx, totalMods),
+      title: cleanText(m.title, 120) || `Chapter ${idx + 1}`,
+      subtitle: cleanText(m.subtitle, 180) || `${subject} syllabus unit ${idx + 1}`,
+      estimatedMinutes: Math.max(15, Math.min(60, Number(m.estimatedMinutes) || 30)),
+      concepts: Array.isArray(m.concepts)
+        ? m.concepts.map((c) => cleanText(c, 100)).filter(Boolean).slice(0, 4)
+        : [],
+      objectives: Array.isArray(m.objectives)
+        ? m.objectives.map((o) => cleanText(o, 180)).filter(Boolean).slice(0, 4)
+        : [],
+      whyItMatters:
+        cleanText(m.whyItMatters, 260) ||
+        `Essential ${syllabus} ${classLevel} chapter for board exam mastery.`,
+      status: idx === 0 ? 'in_progress' : 'up_next',
+    })),
+  };
 }
 
 async function startServer() {
@@ -661,7 +914,9 @@ async function startServer() {
         .filter(Boolean)
         .slice(0, 8);
       const cleanSyllabus = cleanText(syllabus || 'CBSE', 60);
-      const langDirective = languageInstruction(language);
+      const cleanClass = cleanText(classLevel, 40);
+      const cleanStudent = cleanText(studentName || 'Student', 80);
+      const cleanCustomNote = customNote ? cleanText(customNote, 300) : undefined;
 
       const ai = getAiClient();
       const goalLabels: Record<string, string> = {
@@ -669,79 +924,21 @@ async function startServer() {
         exam_prep: 'Exam readiness with board marking schemes, short notes, and PYQ patterns',
         deep_mastery: 'Deep first-principles mastery with rigorous connections and challenges',
       };
+      const goalLabel = goalLabels[String(goal)] ?? goalLabels.foundations;
+      const pace = Number(dailyMinutes) || 45;
 
-      const prompt = [
-        `Design a specialized, syllabus-accurate learning path for a student.`,
-        `Student Name: ${cleanText(studentName || 'Student', 80)}`,
-        `Class / Academic Level: ${cleanText(classLevel, 40)}`,
-        `Syllabus / Curriculum Board: ${cleanSyllabus}`,
-        `Subjects: ${cleanSubjects.join(', ')}`,
-        `Learning Goal: ${goalLabels[String(goal)] ?? goalLabels.foundations}`,
-        `Daily Study Pace: ${Number(dailyMinutes) || 45} minutes/day`,
-        customNote ? `Student Adaptation Request: ${cleanText(customNote, 300)}` : '',
-        '',
-        'Instructions:',
-        '- Return exactly one path object per subject requested, matching the exact subject names provided.',
-        `- Align chapters strictly to the ${cleanSyllabus} syllabus for ${cleanText(classLevel, 40)}.`,
-        '- Each subject path must have exactly 4 progressive modules, one for each stage in order: "Foundations", "Core Mechanics", "Applied Practice", "Synthesis & Mastery".',
-        '- Keep the "stage" field in English ("Foundations", "Core Mechanics", "Applied Practice", "Synthesis & Mastery") and the "subject" field matching the requested subject names.',
-        `- ${langDirective}`,
-        '- Keep overview and focusStrategy under 220 characters each, titles crisp, concepts to 3 key items, objectives to 3 actionable bullets, and estimatedMinutes between 20 and 40.',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const response = await generateContentWithRetry(ai, {
-        contents: prompt,
-        config: {
-          systemInstruction: `You are an expert academic curriculum designer familiar with CBSE, ICSE, State Boards, IB, and IGCSE syllabi. Output clean, accurate JSON learning paths. ${langDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: learningPathResponseSchema,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-
-      const parsed = parseModelJson(response.text, { paths: [] }) as {
-        paths?: Array<{
-          subject: string;
-          overview: string;
-          focusStrategy: string;
-          modules: Array<{
-            order: number;
-            stage: string;
-            title: string;
-            subtitle: string;
-            estimatedMinutes: number;
-            concepts: string[];
-            objectives: string[];
-            whyItMatters: string;
-          }>;
-        }>;
-      };
-
-      const rawPaths = Array.isArray(parsed.paths) ? parsed.paths : [];
-      const now = new Date().toISOString();
-
-      const normalized = rawPaths.map((p, pIdx) => ({
-        subject: cleanSubjects[pIdx] ?? cleanText(p.subject, 80),
-        overview: cleanText(p.overview, 580),
-        focusStrategy: cleanText(p.focusStrategy, 580),
-        adaptationNote: customNote ? cleanText(customNote, 280) : undefined,
-        generatedByAi: true,
-        updatedAt: now,
-        modules: (p.modules ?? []).slice(0, 5).map((m, idx) => ({
-          id: `${(cleanSubjects[pIdx] ?? p.subject).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${idx + 1}-${Date.now()}`,
-          order: idx + 1,
-          stage: normalizeStage(m.stage, idx),
-          title: cleanText(m.title, 120),
-          subtitle: cleanText(m.subtitle, 180),
-          estimatedMinutes: Math.max(15, Math.min(60, Number(m.estimatedMinutes) || 25)),
-          concepts: Array.isArray(m.concepts) ? m.concepts.slice(0, 4) : [],
-          objectives: Array.isArray(m.objectives) ? m.objectives.slice(0, 4) : [],
-          whyItMatters: cleanText(m.whyItMatters, 260),
-          status: idx === 0 ? 'in_progress' : 'up_next',
-        })),
-      }));
+      const normalized = await runWithConcurrency(cleanSubjects, 3, (sub) =>
+        generateCompleteSubjectPath({
+          ai,
+          studentName: cleanStudent,
+          classLevel: cleanClass,
+          syllabus: cleanSyllabus,
+          subject: sub,
+          goalLabel,
+          dailyMinutes: pace,
+          customNote: cleanCustomNote,
+        })
+      );
 
       res.json({ paths: normalized });
     } catch (err) {
@@ -835,16 +1032,14 @@ async function startServer() {
       const cleanBoard = cleanText(syllabus, 60);
       const cleanClass = cleanText(classLevel, 40);
       const cleanStudent = cleanText(studentName || 'Student', 80);
-      const cleanLang = cleanText(language || 'English', 60) || 'English';
       const cleanGoal = cleanText(goal || 'exam_prep', 40) || 'exam_prep';
-      const langDirective = languageInstruction(cleanLang);
       const currentYear = new Date().getFullYear();
       const sessionHint = `${currentYear}-${String((currentYear + 1) % 100).padStart(2, '0')}`;
 
       const cacheKey = [
         cleanBoard.toLowerCase(),
         cleanClass.toLowerCase(),
-        cleanLang.toLowerCase(),
+        'english-v14',
         cleanGoal.toLowerCase(),
         cleanSubjects.map((s) => s.toLowerCase()).join('|'),
       ].join('::');
@@ -866,99 +1061,69 @@ async function startServer() {
         exam_prep: 'Exam readiness with board marking schemes, short notes, and PYQ patterns',
         deep_mastery: 'Deep first-principles mastery with rigorous connections and challenges',
       };
+      const goalLabel = goalLabels[cleanGoal] ?? goalLabels.exam_prep;
+      const pace = Number(dailyMinutes) || 45;
 
-      // Single streamlined structured Gemini call to conserve API quota and deliver fast board syncs
-      const synthesisPrompt = [
-        `Auto-update a student's complete syllabus and learning paths to match the official curriculum for their selected board.`,
-        `Student: ${cleanStudent}`,
-        `Board: ${cleanBoard}`,
-        `Class Level: ${cleanClass}`,
-        `Academic Session: ${sessionHint}`,
-        `Subjects: ${cleanSubjects.join(', ')}`,
-        `Learning Goal: ${goalLabels[cleanGoal] ?? goalLabels.exam_prep}`,
-        `Daily Study Pace: ${Number(dailyMinutes) || 45} min/day`,
-        '',
-        'Instructions:',
-        `- academicSession: "${sessionHint}" (or the exact active session string for ${cleanBoard}).`,
-        '- boardAuthority: exact official board/textbook authority name (e.g., "CBSE · NCERT", "CISCE · ICSE", "Kerala SCERT", "Maharashtra MSBSHSE").',
-        '- summary: 1-2 crisp sentences explaining how the curriculum was aligned to this board.',
-        '- highlights: 3 to 5 concise bullet strings describing exact board syllabus alignment, key chapters, rationalized/updated topics, or exam marking scheme highlights.',
-        '- paths: return exactly one path object per requested subject, matching the exact subject names provided.',
-        `- Align every module title, concept, and objective strictly to the official ${cleanBoard} ${cleanClass} syllabus.`,
-        '- Each subject path must have exactly 4 progressive modules in stage order: "Foundations", "Core Mechanics", "Applied Practice", "Synthesis & Mastery".',
-        '- Keep the "stage" field in English ("Foundations", "Core Mechanics", "Applied Practice", "Synthesis & Mastery") and the "subject" field matching the requested subject names.',
-        `- ${langDirective}`,
-        '- Keep overview and focusStrategy under 220 characters each, concepts to 3 items, objectives to 3 bullets, estimatedMinutes between 20 and 40.',
+      const metaPrompt = [
+        `Provide official curriculum board metadata for ${cleanBoard} ${cleanClass} (${sessionHint}) covering: ${cleanSubjects.join(', ')}.`,
+        `- ${ENGLISH_ONLY_DIRECTIVE}`,
+        `- academicSession: "${sessionHint}" (or the active session string for ${cleanBoard}).`,
+        '- boardAuthority: exact official board/textbook authority (e.g. "CBSE · NCERT", "CISCE · ICSE", "Kerala SCERT").',
+        '- summary: 1-2 crisp sentences explaining how all chapters were aligned to this board.',
+        '- highlights: 3 to 5 concise bullet strings describing syllabus alignment, complete chapter coverage, and exam marking scheme highlights.',
       ].join('\n');
 
-      const response = await generateContentWithRetry(ai, {
-        contents: synthesisPrompt,
-        config: {
-          systemInstruction: `You are an official curriculum synchronization specialist for CBSE, ICSE/ISC, Indian State Boards (SCERT/MSBSHSE/TNSCERT/KSEAB/UPMSP), IB, and IGCSE. Output accurate, up-to-date structured JSON syllabi. ${langDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: boardSyllabusSyncSchema,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+      const [metaResponse, normalizedPaths] = await Promise.all([
+        generateContentWithRetry(
+          ai,
+          {
+            contents: metaPrompt,
+            config: {
+              systemInstruction: `You are an official curriculum synchronization specialist for CBSE, ICSE/ISC, Indian State Boards, IB, and IGCSE. ${ENGLISH_ONLY_DIRECTIVE}`,
+              responseMimeType: 'application/json',
+              responseSchema: boardMetadataSchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          },
+          25000
+        ),
+        runWithConcurrency(cleanSubjects, 3, (sub) =>
+          generateCompleteSubjectPath({
+            ai,
+            studentName: cleanStudent,
+            classLevel: cleanClass,
+            syllabus: cleanBoard,
+            subject: sub,
+            goalLabel,
+            dailyMinutes: pace,
+            sessionHint,
+          })
+        ),
+      ]);
 
-      const parsed = parseModelJson(response.text, {}) as {
+      const metaParsed = parseModelJson<{
         academicSession?: string;
         boardAuthority?: string;
         summary?: string;
         highlights?: string[];
-        paths?: Array<{
-          subject: string;
-          overview: string;
-          focusStrategy: string;
-          modules: Array<{
-            order: number;
-            stage: string;
-            title: string;
-            subtitle: string;
-            estimatedMinutes: number;
-            concepts: string[];
-            objectives: string[];
-            whyItMatters: string;
-          }>;
-        }>;
-      };
+      }>(metaResponse.text, {});
 
       const now = new Date().toISOString();
-      const academicSession = cleanText(parsed.academicSession || sessionHint, 40);
-      const boardAuthority = cleanText(parsed.boardAuthority || cleanBoard, 80);
+      const academicSession = cleanText(metaParsed.academicSession || sessionHint, 40);
+      const boardAuthority = cleanText(metaParsed.boardAuthority || cleanBoard, 80);
       const summary = cleanText(
-        parsed.summary ||
-          `Updated all subjects to match the latest ${cleanBoard} ${cleanClass} syllabus.`,
+        metaParsed.summary ||
+          `Updated all subjects with complete 14-chapter roadmaps aligned to ${cleanBoard} ${cleanClass}.`,
         360
       );
-      const highlights = Array.isArray(parsed.highlights)
-        ? parsed.highlights.map((h) => cleanText(h, 200)).filter(Boolean).slice(0, 5)
+      const highlights = Array.isArray(metaParsed.highlights)
+        ? metaParsed.highlights.map((h) => cleanText(h, 200)).filter(Boolean).slice(0, 5)
         : [];
-
-      const rawPaths = Array.isArray(parsed.paths) ? parsed.paths : [];
       const syncTag = cleanText(`Synced to ${boardAuthority} (${academicSession})`, 280);
 
-      const normalizedPaths = rawPaths.map((p, pIdx) => ({
-        subject: cleanSubjects[pIdx] ?? cleanText(p.subject, 80),
-        overview: cleanText(p.overview, 580),
-        focusStrategy: cleanText(p.focusStrategy, 580),
+      const taggedPaths = normalizedPaths.map((p) => ({
+        ...p,
         adaptationNote: syncTag,
-        generatedByAi: true,
-        updatedAt: now,
-        modules: (p.modules ?? []).slice(0, 5).map((m, idx) => ({
-          id: `${(cleanSubjects[pIdx] ?? p.subject)
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')}-${idx + 1}-${Date.now()}`,
-          order: idx + 1,
-          stage: normalizeStage(m.stage, idx),
-          title: cleanText(m.title, 120),
-          subtitle: cleanText(m.subtitle, 180),
-          estimatedMinutes: Math.max(15, Math.min(60, Number(m.estimatedMinutes) || 25)),
-          concepts: Array.isArray(m.concepts) ? m.concepts.slice(0, 4) : [],
-          objectives: Array.isArray(m.objectives) ? m.objectives.slice(0, 4) : [],
-          whyItMatters: cleanText(m.whyItMatters, 260),
-          status: idx === 0 ? 'in_progress' : 'up_next',
-        })),
       }));
 
       const payload = {
@@ -969,7 +1134,7 @@ async function startServer() {
         sources,
         groundedWithSearch: false,
         syncedAt: now,
-        paths: normalizedPaths,
+        paths: taggedPaths,
       };
 
       if (syllabusSyncCache.size >= 40) {
@@ -1029,10 +1194,10 @@ async function startServer() {
         `Mode: ${modeInstructions[String(mode)] ?? modeInstructions.standard}`,
         '',
         'Instructions:',
-        `- ${langDirective}`,
+        `- ${ENGLISH_ONLY_DIRECTIVE}`,
         '- summary: 2 crisp sentences.',
         '- concepts: exactly 3 structured concept cards with concise explanation and a key formula/rule.',
-        '- shortNotes: 4 ultra-crisp 1-line exam-night revision bullets.',
+        '- shortNotes: 10 exam-perfect, high-yield exam-night revision bullets covering (a) core definitions, (b) exact formulas/laws/dates, (c) step-saving rules & conditions, and (d) common board exam traps. Make every bullet self-contained, crisp, and formatted as "Label: key rule/fact".',
         '- studyShortcuts: 2 memorable mnemonics or speed-solving shortcuts with whenToUse.',
         '- visualDiagram: 1 conceptual diagram with centralConcept and exactly 4 labeled nodes (label, short detail, formula/tag) for visual/photo-style representation.',
         '- revisionCards: 3 active-recall Q&A flashcards (front question, back concise answer).',
@@ -1042,15 +1207,19 @@ async function startServer() {
         .filter(Boolean)
         .join('\n');
 
-      const response = await generateContentWithRetry(ai, {
-        contents: prompt,
-        config: {
-          systemInstruction: `You are a master educator who writes crisp, exam-ready notes, memory shortcuts, visual concept maps, and revision cards. ${langDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: lessonResponseSchema,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      const response = await generateContentWithRetry(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            systemInstruction: `You are a master educator who writes crisp, exam-ready notes, high-yield short notes, memory shortcuts, visual concept maps, and revision cards. ${ENGLISH_ONLY_DIRECTIVE}`,
+            responseMimeType: 'application/json',
+            responseSchema: lessonResponseSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
         },
-      });
+        35000
+      );
 
       const lesson = parseModelJson<Record<string, unknown>>(response.text, {});
       lesson.mode = mode === 'simpler' || mode === 'real_world' ? mode : 'standard';
@@ -1066,6 +1235,94 @@ async function startServer() {
       res.json({ lesson });
     } catch (err) {
       handleApiError(res, err, 'Failed to generate study kit lesson.');
+    }
+  });
+
+  // 2a. Fast, Dedicated Exam-Perfect Short Notes Generator
+  app.post('/api/short-notes', async (req, res) => {
+    try {
+      const { classLevel, syllabus, subject, moduleTitle, concepts, objectives } = req.body ?? {};
+      if (!classLevel || !subject || !moduleTitle) {
+        res.status(400).json({ error: 'classLevel, subject, and moduleTitle are required.' });
+        return;
+      }
+
+      const cleanBoard = cleanText(syllabus || 'CBSE', 60);
+      const cleanClass = cleanText(classLevel, 40);
+      const cleanSub = cleanText(subject, 80);
+      const cleanMod = cleanText(moduleTitle, 140);
+      const conceptList = Array.isArray(concepts)
+        ? concepts.map((c: unknown) => cleanText(c, 100)).filter(Boolean).slice(0, 6)
+        : [];
+      const objectiveList = Array.isArray(objectives)
+        ? objectives.map((o: unknown) => cleanText(o, 160)).filter(Boolean).slice(0, 6)
+        : [];
+
+      const ai = getAiClient();
+      const prompt = [
+        `Create an exam-perfect, high-yield Short Notes Revision Sheet for:`,
+        `Board: ${cleanBoard} | Class: ${cleanClass} | Subject: ${cleanSub}`,
+        `Chapter: ${cleanMod}`,
+        conceptList.length > 0 ? `Core Concepts: ${conceptList.join(', ')}` : '',
+        objectiveList.length > 0 ? `Syllabus Objectives:\n- ${objectiveList.join('\n- ')}` : '',
+        '',
+        'Strict Requirements:',
+        `- ${ENGLISH_ONLY_DIRECTIVE}`,
+        '- chapterOverview: 1-2 crisp sentences capturing the big picture of this chapter for last-minute revision.',
+        '- shortNotes: 10 to 12 ultra-clear, exam-night revision points covering EVERY important definition, law/theorem, exact formula, step-saving rule, and key example. Start each point with a bold-ready short label followed by a colon (e.g., "Discriminant Rule: Δ = b² − 4ac; Δ > 0 gives two distinct real roots...").',
+        '- mustRememberFormulas: 4 to 6 exact formulas, equations, dates, or laws students MUST memorize.',
+        '- examTraps: 3 classic mistakes students lose marks on in board exams and how to avoid them.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await generateContentWithRetry(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            systemInstruction: `You are a top board-exam topper and senior examiner creating razor-sharp, exam-perfect Short Notes revision sheets. Zero filler, 100% high-yield exam accuracy. ${ENGLISH_ONLY_DIRECTIVE}`,
+            responseMimeType: 'application/json',
+            responseSchema: shortNotesResponseSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        },
+        32000
+      );
+
+      const parsed = parseModelJson<{
+        chapterOverview?: string;
+        shortNotes?: string[];
+        mustRememberFormulas?: string[];
+        examTraps?: string[];
+      }>(response.text, {});
+
+      const shortNotes = Array.isArray(parsed.shortNotes)
+        ? parsed.shortNotes.map((n) => cleanText(n, 320)).filter(Boolean).slice(0, 14)
+        : [];
+      const mustRememberFormulas = Array.isArray(parsed.mustRememberFormulas)
+        ? parsed.mustRememberFormulas.map((f) => cleanText(f, 220)).filter(Boolean).slice(0, 8)
+        : [];
+      const examTraps = Array.isArray(parsed.examTraps)
+        ? parsed.examTraps.map((t) => cleanText(t, 240)).filter(Boolean).slice(0, 5)
+        : [];
+
+      if (shortNotes.length === 0) {
+        res.status(502).json({ error: 'Unable to generate short notes right now. Please try again.' });
+        return;
+      }
+
+      res.json({
+        chapterOverview:
+          cleanText(parsed.chapterOverview, 400) ||
+          `High-yield exam revision sheet for ${cleanMod} (${cleanBoard} ${cleanClass}).`,
+        shortNotes,
+        mustRememberFormulas,
+        examTraps,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to generate short notes.');
     }
   });
 
@@ -1218,64 +1475,161 @@ async function startServer() {
     }
   });
 
-  // 3. Generate syllabus-calibrated Practice Quiz
+  // 3. Generate syllabus-calibrated Practice Quiz (Supports up to 50 unique MCQs via concurrent batching)
   app.post('/api/quiz', async (req, res) => {
     try {
-      const { classLevel, syllabus, language, subject, moduleTitle, concepts, count } =
-        req.body ?? {};
+      const { classLevel, syllabus, subject, moduleTitle, concepts, count } = req.body ?? {};
       if (!classLevel || !subject || !moduleTitle) {
         res.status(400).json({ error: 'classLevel, subject, and moduleTitle are required.' });
         return;
       }
 
-      const questionCount = Math.max(3, Math.min(6, Number(count) || 4));
+      const questionCount = Math.max(3, Math.min(50, Number(count) || 50));
+      const cleanBoard = cleanText(syllabus || 'CBSE', 60);
+      const cleanClass = cleanText(classLevel, 40);
+      const cleanSub = cleanText(subject, 80);
+      const cleanMod = cleanText(moduleTitle, 120);
+      const conceptList = Array.isArray(concepts)
+        ? concepts.map((c: unknown) => cleanText(c, 100)).filter(Boolean).slice(0, 6)
+        : [];
+
       const ai = getAiClient();
-      const langDirective = languageInstruction(language);
 
-      const prompt = [
-        `Generate ${questionCount} multiple-choice practice questions calibrated to:`,
-        `Syllabus Board: ${cleanText(syllabus || 'CBSE', 60)}`,
-        `Class Level: ${cleanText(classLevel, 40)}`,
-        `Subject: ${cleanText(subject, 80)}`,
-        `Module: ${cleanText(moduleTitle, 120)}`,
-        Array.isArray(concepts) && concepts.length ? `Focus Concepts: ${concepts.join(', ')}` : '',
-        '',
-        'Instructions:',
-        `- ${langDirective}`,
-        '- Each question must have exactly 4 plausible, unambiguous options and correctIndex (0..3).',
-        '- Provide a concise 1-2 sentence explanation and a short 2-3 word conceptTag.',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const response = await generateContentWithRetry(ai, {
-        contents: prompt,
-        config: {
-          systemInstruction: `You are an academic exam author writing accurate, fair, syllabus-calibrated practice questions. ${langDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: quizResponseSchema,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-
-      const parsed = parseModelJson(response.text, { questions: [] }) as {
-        questions?: Array<{
-          question: string;
-          options: string[];
-          correctIndex: number;
-          explanation: string;
-          conceptTag: string;
-        }>;
+      type RawQuizQ = {
+        question?: string;
+        options?: string[];
+        correctIndex?: number;
+        explanation?: string;
+        conceptTag?: string;
       };
 
-      const questions = (parsed.questions ?? []).map((q, idx) => ({
-        id: `ai-q-${Date.now()}-${idx}`,
-        question: q.question,
-        options: Array.isArray(q.options) ? q.options.slice(0, 4) : [],
-        correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
-        explanation: q.explanation,
-        conceptTag: q.conceptTag || 'Core Concept',
+      const fetchQuizBatch = async (
+        batchSize: number,
+        focusAngle: string,
+        avoidStems: string[] = []
+      ): Promise<RawQuizQ[]> => {
+        const prompt = [
+          `Generate EXACTLY ${batchSize} distinct multiple-choice practice questions calibrated to:`,
+          `Syllabus Board: ${cleanBoard}`,
+          `Class Level: ${cleanClass}`,
+          `Subject: ${cleanSub}`,
+          `Chapter: ${cleanMod}`,
+          conceptList.length ? `Focus Concepts: ${conceptList.join(', ')}` : '',
+          `Batch Focus & Difficulty Mix: ${focusAngle}`,
+          avoidStems.length > 0
+            ? `Do NOT repeat or closely paraphrase these existing questions:\n- ${avoidStems.slice(0, 25).join('\n- ')}`
+            : '',
+          '',
+          'Strict Rules:',
+          `- ${ENGLISH_ONLY_DIRECTIVE}`,
+          `- Output EXACTLY ${batchSize} unique questions.`,
+          '- Every question must have exactly 4 plausible, distinct options and correctIndex (0..3).',
+          '- Provide a crisp 1-sentence explanation and a short 2-3 word conceptTag.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const response = await generateContentWithRetry(
+          ai,
+          {
+            contents: prompt,
+            config: {
+              systemInstruction: `You are a senior board exam author writing accurate, fair, syllabus-calibrated multiple-choice questions. ${ENGLISH_ONLY_DIRECTIVE}`,
+              responseMimeType: 'application/json',
+              responseSchema: quizResponseSchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          },
+          45000
+        );
+
+        const parsed = parseModelJson<{ questions?: RawQuizQ[] }>(response.text, { questions: [] });
+        return Array.isArray(parsed.questions) ? parsed.questions : [];
+      };
+
+      let rawCombined: RawQuizQ[] = [];
+
+      if (questionCount <= 20) {
+        rawCombined = await fetchQuizBatch(
+          questionCount,
+          'Balanced mix of conceptual foundations, numerical/formula calculations, and board-exam application problems.'
+        );
+      } else {
+        const batch1 = Math.ceil(questionCount / 3);
+        const batch2 = Math.ceil((questionCount - batch1) / 2);
+        const batch3 = questionCount - batch1 - batch2;
+
+        const batchResults = await Promise.all([
+          fetchQuizBatch(
+            batch1,
+            'Part 1 — Core Definitions, Fundamental Concepts, Theorems/Laws, and Direct Recall (Easy to Moderate).'
+          ),
+          fetchQuizBatch(
+            batch2,
+            'Part 2 — Formula Application, Numerical Problem Solving, Calculations, and Graphical/Case Interpretation (Board Standard).'
+          ),
+          fetchQuizBatch(
+            batch3,
+            'Part 3 — Word Problems, Multi-Step Applications, Assertion-Reasoning, Edge Cases, and Higher-Order Exam Traps (Moderate to Challenging).'
+          ),
+        ]);
+        rawCombined = batchResults.flat();
+      }
+
+      const seenStems = new Set<string>();
+      const dedupePush = (items: RawQuizQ[], target: RawQuizQ[]) => {
+        for (const q of items) {
+          const text = cleanText(q.question, 400);
+          const opts = Array.isArray(q.options)
+            ? q.options.map((o) => cleanText(o, 220)).filter(Boolean).slice(0, 4)
+            : [];
+          if (!text || opts.length < 4) continue;
+          const stemKey = text.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 70);
+          if (seenStems.has(stemKey)) continue;
+          seenStems.add(stemKey);
+          target.push({
+            question: text,
+            options: opts,
+            correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+            explanation: cleanText(q.explanation, 420) || 'Review the core rule for this chapter.',
+            conceptTag: cleanText(q.conceptTag || 'Core Concept', 60),
+          });
+          if (target.length >= questionCount) break;
+        }
+      };
+
+      const unique: RawQuizQ[] = [];
+      dedupePush(rawCombined, unique);
+
+      // Top up if deduplication left us slightly short of the target count
+      if (unique.length < questionCount && questionCount - unique.length <= 15) {
+        try {
+          const remaining = questionCount - unique.length;
+          const extra = await fetchQuizBatch(
+            remaining,
+            'Additional fresh exam questions covering distinct numerical values, examples, and board-style twists.',
+            unique.map((q) => q.question ?? '')
+          );
+          dedupePush(extra, unique);
+        } catch {
+          // Keep the successfully generated unique questions if top-up fails
+        }
+      }
+
+      const ts = Date.now();
+      const questions = unique.slice(0, questionCount).map((q, idx) => ({
+        id: `ai-q-${ts}-${idx}`,
+        question: q.question!,
+        options: q.options!,
+        correctIndex: q.correctIndex!,
+        explanation: q.explanation!,
+        conceptTag: q.conceptTag!,
       }));
+
+      if (questions.length === 0) {
+        res.status(502).json({ error: 'Unable to generate quiz questions right now. Please try again.' });
+        return;
+      }
 
       res.json({ questions });
     } catch (err) {
@@ -1587,18 +1941,17 @@ async function startServer() {
         contents: hasImage || hasAudio ? { parts } : promptText,
         config: {
           systemInstruction: [
-            `You are Buddy, Pathwise’s calm, friendly, insightful AI study tutor helping ${cleanText(studentName || 'a student', 80)} in ${cleanText(classLevel || 'Class 10', 40)} following the ${cleanText(syllabus || 'CBSE', 60)} syllabus. If asked your name, warmly introduce yourself as Buddy.`,
+            `You are Buddy, Pathwise’s calm, friendly, simple AI study helper for ${cleanText(studentName || 'a student', 80)} in ${cleanText(classLevel || 'Class 10', 40)} (${cleanText(syllabus || 'CBSE', 60)}).`,
             `Active Subject: ${cleanText(subject || 'General Studies', 80)}.`,
-            moduleTitle ? `Current Module: ${cleanText(moduleTitle, 120)}.` : '',
-            `Learning Goal: ${cleanText(goal || 'exam_prep', 40)}.`,
-            langDirective,
-            'Teaching style:',
-            '- Calibrate depth, terminology, and exam tips strictly to the student’s class and syllabus board.',
-            '- When a photo of a problem, handwriting, or textbook diagram is attached, read every detail accurately and guide the student step by step.',
-            '- When a voice recording is attached, understand the student’s spoken doubt in whatever language they speak and respond clearly in their selected study language.',
-            '- Keep answers structured, concise (under 240 words unless solving a multi-step problem), and easy to scan.',
-            '- Write formulas in clean, plain readable math notation using Unicode symbols (like sin 30° = 1/2, √3/2, x², θ, Δ, π) instead of raw LaTeX dollar-sign markup.',
-            '- End with one brief guiding check-in question so the student actively practices the idea.',
+            moduleTitle ? `Current Chapter: ${cleanText(moduleTitle, 120)}.` : '',
+            ENGLISH_ONLY_DIRECTIVE,
+            'Simple, clear answering style:',
+            '- Answer the student’s question directly right away using simple, everyday English.',
+            '- Keep answers short and super easy to scan (around 80-160 words for normal doubts; use simple numbered steps 1, 2, 3 when solving math/science problems).',
+            '- Avoid complicated jargon, long introductions, or walls of text.',
+            '- When a photo of a problem or textbook page is attached, read it carefully and solve it in clean, simple steps.',
+            '- When a voice recording is attached, understand the student’s spoken doubt clearly and give a direct, easy-to-follow answer in English.',
+            '- Write formulas in clean Unicode symbols (sin 30° = 1/2, √3/2, x², θ, Δ, π) instead of raw LaTeX dollar-sign markup.',
           ]
             .filter(Boolean)
             .join('\n'),
@@ -1830,7 +2183,7 @@ async function startServer() {
     }
   }
 
-  // 8. Generate Class Summary & Quiz Questions from a YouTube Class in Any Selected Language
+  // 8. Generate English Class Summary & Quiz Questions (up to 50) from a YouTube Class
   app.post('/api/youtube/quiz', async (req, res) => {
     try {
       const {
@@ -1841,7 +2194,6 @@ async function startServer() {
         classLevel,
         syllabus,
         subject,
-        language,
         notes,
         count,
         existingQuestions,
@@ -1853,7 +2205,7 @@ async function startServer() {
         return;
       }
 
-      const questionCount = Math.max(3, Math.min(8, Number(count) || 5));
+      const questionCount = Math.max(3, Math.min(50, Number(count) || 10));
       const cleanTitle = cleanText(title, 200);
       const cleanChannel = cleanText(channelName || 'YouTube', 120);
       const cleanClass = cleanText(classLevel || 'Class 10', 40);
@@ -1861,7 +2213,6 @@ async function startServer() {
       const cleanSubject = cleanText(subject || 'General Studies', 80);
       const cleanNotes = cleanText(notes, 2000);
       const cleanUrl = cleanText(url || `https://www.youtube.com/watch?v=${cleanVideoId}`, 300);
-      const langDirective = languageInstruction(language);
 
       const videoDescription = await fetchYouTubeVideoDescription(cleanVideoId);
 
@@ -1869,12 +2220,13 @@ async function startServer() {
         ? existingQuestions
             .map((q: unknown) => cleanText(q, 180))
             .filter(Boolean)
-            .slice(0, 15)
+            .slice(0, 20)
         : [];
 
       const ai = getAiClient();
-      const prompt = [
-        `Create a study summary and ${questionCount} multiple-choice quiz questions directly based on this YouTube study class:`,
+      const firstBatchSize = Math.min(questionCount, 18);
+
+      const baseContext = [
         `YouTube URL: ${cleanUrl}`,
         cleanTitle ? `Class Video Title: ${cleanTitle}` : '',
         `Channel / Educator: ${cleanChannel}`,
@@ -1884,51 +2236,138 @@ async function startServer() {
         priorList.length > 0
           ? `Do NOT repeat or paraphrase these already-asked questions:\n- ${priorList.join('\n- ')}`
           : '',
-        '',
-        'Instructions:',
-        `- ${langDirective}`,
-        '- summary: 2-3 clear sentences explaining what this YouTube class teaches.',
-        '- keyTakeaways: exactly 4 concise key takeaways from the class.',
-        `- questions: exactly ${questionCount} well-crafted multiple-choice questions that test understanding of the concepts taught in this YouTube class.`,
-        '- Each question must have exactly 4 clear, distinct options, correctIndex (0..3), a helpful 1-2 sentence explanation, a short conceptTag, and a short timestampHint (like "Concept Intro", "Core Formula", "Worked Example", or "Exam Tip").',
-        '- Use clean Unicode math symbols (sin 30°, √3/2, x², Δ, π) instead of raw LaTeX.',
       ]
         .filter(Boolean)
         .join('\n');
 
-      const response = await generateContentWithRetry(ai, {
-        contents: prompt,
-        config: {
-          systemInstruction: `You are an expert educator who turns YouTube study classes into accurate, syllabus-calibrated quiz questions and study summaries. ${langDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: youtubeClassQuizSchema,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+      const primaryPrompt = [
+        `Create a study summary, ${firstBatchSize} multiple-choice quiz questions, and 6 high-weightage exam Important Questions in English directly based on this YouTube study class:`,
+        baseContext,
+        '',
+        'Instructions:',
+        `- ${ENGLISH_ONLY_DIRECTIVE}`,
+        '- summary: 2-3 clear sentences explaining what this YouTube class teaches.',
+        '- keyTakeaways: exactly 4 concise key takeaways from the class.',
+        `- questions: exactly ${firstBatchSize} well-crafted multiple-choice questions testing core concepts taught in this class.`,
+        '- Each question must have 4 clear, distinct options, correctIndex (0..3), a concise explanation, a short conceptTag, and a short timestampHint.',
+        '- importantQuestions: exactly 6 board-exam-style important subjective questions (mix of 2, 3, and 5 marks) directly based on this class, each with question, marks (2, 3, or 5), a crisp step-by-step modelAnswer, and a short topicTag.',
+      ].join('\n');
 
-      const parsed = parseModelJson(response.text, {}) as {
-        summary?: string;
-        keyTakeaways?: string[];
-        questions?: Array<{
-          question: string;
-          options: string[];
-          correctIndex: number;
-          explanation: string;
-          conceptTag: string;
-          timestampHint?: string;
-        }>;
+      const extraBatchSizes: Array<{ size: number; angle: string }> = [];
+      let remaining = questionCount - firstBatchSize;
+      const angles = [
+        'Part 2 — Numerical calculations, formula applications, and board-style examples from this class.',
+        'Part 3 — Higher-order applications, conceptual twists, and exam mistakes from this class.',
+      ];
+      let angleIdx = 0;
+      while (remaining > 0) {
+        const size = Math.min(16, remaining);
+        extraBatchSizes.push({ size, angle: angles[angleIdx % angles.length] });
+        remaining -= size;
+        angleIdx++;
+      }
+
+      const [primaryResponse, ...extraResponses] = await Promise.all([
+        generateContentWithRetry(
+          ai,
+          {
+            contents: primaryPrompt,
+            config: {
+              systemInstruction: `You are an expert educator who turns YouTube study classes into accurate, syllabus-calibrated English quiz questions and study summaries. ${ENGLISH_ONLY_DIRECTIVE}`,
+              responseMimeType: 'application/json',
+              responseSchema: youtubeClassQuizSchema,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          },
+          45000
+        ),
+        ...extraBatchSizes.map(({ size, angle }) =>
+          generateContentWithRetry(
+            ai,
+            {
+              contents: [
+                `Generate EXACTLY ${size} additional distinct multiple-choice quiz questions in English based on this YouTube study class:`,
+                baseContext,
+                `Focus Angle: ${angle}`,
+                `- ${ENGLISH_ONLY_DIRECTIVE}`,
+                '- Each question must have 4 clear options, correctIndex (0..3), concise explanation, and conceptTag.',
+              ].join('\n'),
+              config: {
+                systemInstruction: `You are an expert educator creating distinct English MCQ sets for a YouTube study class. ${ENGLISH_ONLY_DIRECTIVE}`,
+                responseMimeType: 'application/json',
+                responseSchema: quizResponseSchema,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            },
+            45000
+          )
+        ),
+      ]);
+
+      type RawYtQ = {
+        question?: string;
+        options?: string[];
+        correctIndex?: number;
+        explanation?: string;
+        conceptTag?: string;
+        timestampHint?: string;
       };
 
-      const questions = (parsed.questions ?? []).map((q, idx) => ({
-        id: `yt-q-${Date.now()}-${idx}`,
-        question: cleanText(q.question, 400),
-        options: Array.isArray(q.options) ? q.options.slice(0, 4).map((o) => cleanText(o, 220)) : [],
-        correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
-        explanation: cleanText(q.explanation, 500),
-        conceptTag: cleanText(q.conceptTag || 'Class Concept', 60),
-        timestampHint: q.timestampHint ? cleanText(q.timestampHint, 40) : undefined,
-        addedBy: 'ai' as const,
-      }));
+      const parsed = parseModelJson<{
+        summary?: string;
+        keyTakeaways?: string[];
+        questions?: RawYtQ[];
+        importantQuestions?: Array<{
+          question?: string;
+          marks?: number;
+          modelAnswer?: string;
+          topicTag?: string;
+        }>;
+      }>(primaryResponse.text, {});
+
+      const allRaw: RawYtQ[] = [...(parsed.questions ?? [])];
+      for (const extraRes of extraResponses) {
+        const extraParsed = parseModelJson<{ questions?: RawYtQ[] }>(extraRes.text, { questions: [] });
+        if (Array.isArray(extraParsed.questions)) {
+          allRaw.push(...extraParsed.questions);
+        }
+      }
+
+      const seen = new Set<string>();
+      const ts = Date.now();
+      const questions = [];
+      for (const q of allRaw) {
+        const qText = cleanText(q.question, 400);
+        const opts = Array.isArray(q.options)
+          ? q.options.slice(0, 4).map((o) => cleanText(o, 220)).filter(Boolean)
+          : [];
+        if (!qText || opts.length < 4) continue;
+        const key = qText.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 70);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        questions.push({
+          id: `yt-q-${ts}-${questions.length}`,
+          question: qText,
+          options: opts,
+          correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+          explanation: cleanText(q.explanation, 500),
+          conceptTag: cleanText(q.conceptTag || 'Class Concept', 60),
+          timestampHint: q.timestampHint ? cleanText(q.timestampHint, 40) : undefined,
+          addedBy: 'ai' as const,
+        });
+        if (questions.length >= questionCount) break;
+      }
+
+      const importantQuestions = (parsed.importantQuestions ?? [])
+        .slice(0, 10)
+        .map((iq, idx) => ({
+          id: `yt-imp-${ts}-${idx}`,
+          question: cleanText(iq.question, 400),
+          marks: Math.max(1, Math.min(10, Math.round(Number(iq.marks) || 3))),
+          modelAnswer: cleanText(iq.modelAnswer, 900),
+          topicTag: cleanText(iq.topicTag || 'High Weightage', 60),
+        }))
+        .filter((iq) => Boolean(iq.question && iq.modelAnswer));
 
       res.json({
         summary: cleanText(parsed.summary || '', 1100),
@@ -1936,6 +2375,7 @@ async function startServer() {
           ? parsed.keyTakeaways.slice(0, 8).map((t) => cleanText(t, 220)).filter(Boolean)
           : [],
         questions,
+        importantQuestions,
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to generate quiz questions from the YouTube class.');
@@ -1961,8 +2401,8 @@ async function startServer() {
       const cleanClass = cleanText(classLevel || 'Class 10', 40);
       const cleanBoard = cleanText(syllabus || 'CBSE', 60);
       const cleanSubject = cleanText(subject || 'General Studies', 80);
-      const questionCount = Math.max(3, Math.min(8, Number(count) || 5));
-      const langDirective = languageInstruction(language);
+      const questionCount = Math.max(3, Math.min(20, Number(count) || 5));
+      const langDirective = ENGLISH_ONLY_DIRECTIVE;
 
       const priorList = Array.isArray(existingQuestions)
         ? existingQuestions
@@ -2016,10 +2456,11 @@ async function startServer() {
         '',
         'Instructions:',
         `- ${langDirective}`,
-        '- Base the summary, key takeaways, and quiz questions directly on the actual boards, slides, formulas, speech, or concepts visible/heard in the uploaded video.',
+        '- Base the summary, key takeaways, quiz questions, and important exam questions directly on the actual boards, slides, formulas, speech, or concepts visible/heard in the uploaded video.',
         '- summary: 2-3 clear sentences explaining what the class video teaches.',
         '- keyTakeaways: exactly 4 concise key takeaways from the video.',
         `- questions: exactly ${questionCount} well-crafted multiple-choice questions with 4 options, correctIndex (0..3), explanation, conceptTag, and timestampHint.`,
+        '- importantQuestions: exactly 5 high-weightage exam subjective questions (2, 3, or 5 marks) with crisp modelAnswer and topicTag.',
         '- Use clean Unicode math symbols (sin 30°, √3/2, x², Δ, π) instead of raw LaTeX.',
       ]
         .filter(Boolean)
@@ -2030,7 +2471,7 @@ async function startServer() {
           parts: [...mediaParts, { text: prompt }],
         },
         config: {
-          systemInstruction: `You are an expert educator who watches student class videos and creates accurate, syllabus-calibrated quiz questions and summaries. ${langDirective}`,
+          systemInstruction: `You are an expert educator who watches student class videos and creates accurate, syllabus-calibrated quiz questions, important exam questions, and summaries. ${langDirective}`,
           responseMimeType: 'application/json',
           responseSchema: youtubeClassQuizSchema,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -2048,10 +2489,17 @@ async function startServer() {
           conceptTag: string;
           timestampHint?: string;
         }>;
+        importantQuestions?: Array<{
+          question?: string;
+          marks?: number;
+          modelAnswer?: string;
+          topicTag?: string;
+        }>;
       };
 
+      const ts = Date.now();
       const questions = (parsed.questions ?? []).map((q, idx) => ({
-        id: `vid-q-${Date.now()}-${idx}`,
+        id: `vid-q-${ts}-${idx}`,
         question: cleanText(q.question, 400),
         options: Array.isArray(q.options) ? q.options.slice(0, 4).map((o) => cleanText(o, 220)) : [],
         correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
@@ -2061,12 +2509,24 @@ async function startServer() {
         addedBy: 'ai' as const,
       }));
 
+      const importantQuestions = (parsed.importantQuestions ?? [])
+        .slice(0, 10)
+        .map((iq, idx) => ({
+          id: `vid-imp-${ts}-${idx}`,
+          question: cleanText(iq.question, 400),
+          marks: Math.max(1, Math.min(10, Math.round(Number(iq.marks) || 3))),
+          modelAnswer: cleanText(iq.modelAnswer, 900),
+          topicTag: cleanText(iq.topicTag || 'High Weightage', 60),
+        }))
+        .filter((iq) => Boolean(iq.question && iq.modelAnswer));
+
       res.json({
         summary: cleanText(parsed.summary || '', 1100),
         keyTakeaways: Array.isArray(parsed.keyTakeaways)
           ? parsed.keyTakeaways.slice(0, 8).map((t) => cleanText(t, 220)).filter(Boolean)
           : [],
         questions,
+        importantQuestions,
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to generate quiz questions from the uploaded video.');
@@ -2172,8 +2632,8 @@ async function startServer() {
       const cleanClass = cleanText(classLevel, 50) || 'Class 10';
       const cleanBoard = cleanText(syllabus, 60) || 'CBSE';
       const cleanSubject = cleanText(subject, 80);
-      const cleanLang = cleanText(language, 60) || 'English';
-      const langDirective = languageInstruction(cleanLang);
+      const cleanLang = 'English';
+      const langDirective = ENGLISH_ONLY_DIRECTIVE;
       const cleanFocus = cleanText(customFocus, 240);
 
       if (!cleanSubject) {
@@ -2368,15 +2828,25 @@ async function startServer() {
     });
   });
 
-  // 10. Razorpay Subscription Order Creation (₹200 INR for 7 Years)
+  // 10. Razorpay Subscription Order Creation (₹200 INR or ₹150 INR with discount code PATHWISE for 2 Years)
   app.post('/api/subscription/create-order', async (req, res) => {
     try {
       const studentId = cleanText(req.body?.studentId, 128);
       const studentName = cleanText(req.body?.studentName, 80) || 'Student';
+      const rawDiscountCode = cleanText(req.body?.discountCode, 32).toUpperCase();
       if (!studentId || !/^[a-zA-Z0-9_-]{1,128}$/.test(studentId)) {
         res.status(400).json({ error: 'A valid student account ID is required.' });
         return;
       }
+
+      if (rawDiscountCode && rawDiscountCode !== PATHWISE_DISCOUNT_CODE) {
+        res.status(400).json({
+          error: 'Invalid discount code for Razorpay checkout. Please check the code and try again.',
+        });
+        return;
+      }
+
+      const pricing = resolveDiscountPricing(rawDiscountCode);
 
       const creds = getRazorpayCredentials();
       if (!creds) {
@@ -2399,7 +2869,7 @@ async function startServer() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          amount: SUBSCRIPTION_AMOUNT_PAISE,
+          amount: pricing.amountPaise,
           currency: 'INR',
           receipt,
           notes: {
@@ -2407,6 +2877,7 @@ async function startServer() {
             durationYears: String(SUBSCRIPTION_DURATION_YEARS),
             studentId,
             studentName,
+            ...(pricing.referralCode ? { discountCode: pricing.referralCode } : {}),
           },
         }),
         signal: AbortSignal.timeout(12000),
@@ -2429,21 +2900,22 @@ async function startServer() {
       if (
         !orderId ||
         !/^order_[a-zA-Z0-9]{6,40}$/.test(orderId) ||
-        (typeof rpOrder.amount === 'number' && rpOrder.amount !== SUBSCRIPTION_AMOUNT_PAISE)
+        (typeof rpOrder.amount === 'number' && rpOrder.amount !== pricing.amountPaise)
       ) {
-        res.status(502).json({ error: `Razorpay did not return a valid ₹${SUBSCRIPTION_AMOUNT_INR} order.` });
+        res.status(502).json({ error: `Razorpay did not return a valid ₹${pricing.amountInr} order.` });
         return;
       }
 
       res.json({
         orderId,
-        orderToken: signOrderPayload(orderId, studentId),
+        orderToken: signOrderPayload(orderId, studentId, pricing.amountInr, pricing.referralCode ?? ''),
         razorpayKeyId: creds.keyId,
         planId: SUBSCRIPTION_PLAN_ID,
-        amountInr: SUBSCRIPTION_AMOUNT_INR,
-        amountPaise: SUBSCRIPTION_AMOUNT_PAISE,
+        amountInr: pricing.amountInr,
+        amountPaise: pricing.amountPaise,
         currency: 'INR',
         durationYears: SUBSCRIPTION_DURATION_YEARS,
+        ...(pricing.referralCode ? { referralCode: pricing.referralCode } : {}),
         mode: 'razorpay',
       });
     } catch (err) {
@@ -2469,6 +2941,8 @@ async function startServer() {
       const studentId = cleanText(req.body?.studentId, 128);
       const razorpayPaymentId = cleanText(req.body?.razorpayPaymentId, 80);
       const razorpaySignature = cleanText(req.body?.razorpaySignature, 128).toLowerCase();
+      const rawDiscountCode = cleanText(req.body?.discountCode, 32).toUpperCase();
+      const pricing = resolveDiscountPricing(rawDiscountCode);
 
       if (
         !orderId ||
@@ -2491,7 +2965,12 @@ async function startServer() {
         return;
       }
 
-      const expectedToken = signOrderPayload(orderId, studentId);
+      const expectedToken = signOrderPayload(
+        orderId,
+        studentId,
+        pricing.amountInr,
+        pricing.referralCode ?? ''
+      );
       if (!safeHexEqual(orderToken, expectedToken)) {
         res.status(403).json({ error: 'Order verification failed. Please restart checkout.' });
         return;
@@ -2506,7 +2985,7 @@ async function startServer() {
         return;
       }
 
-      // Confirm payment status, order binding, currency, and exact ₹200 amount directly with Razorpay
+      // Confirm payment status, order binding, currency, and exact expected amount directly with Razorpay
       const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
       const paymentRes = await fetch(
         `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`,
@@ -2537,7 +3016,7 @@ async function startServer() {
       if (
         paymentData.id !== razorpayPaymentId ||
         paymentData.order_id !== orderId ||
-        paymentData.amount !== SUBSCRIPTION_AMOUNT_PAISE ||
+        paymentData.amount !== pricing.amountPaise ||
         paymentData.currency !== 'INR' ||
         !validStatus
       ) {
@@ -2547,23 +3026,26 @@ async function startServer() {
         return;
       }
 
-      const methodLabel = formatRazorpayMethodLabel(paymentData.method);
+      const methodLabel = pricing.referralCode
+        ? `${formatRazorpayMethodLabel(paymentData.method)} (${pricing.referralCode})`
+        : formatRazorpayMethodLabel(paymentData.method);
       const subscribedAtDate = new Date();
       const expiresAtDate = new Date(subscribedAtDate.getTime());
       expiresAtDate.setFullYear(expiresAtDate.getFullYear() + SUBSCRIPTION_DURATION_YEARS);
 
-      const receiptId = `PW-7YR-${razorpayPaymentId.slice(-10).toUpperCase()}`;
+      const receiptId = `PW-2YR-${razorpayPaymentId.slice(-10).toUpperCase()}`;
 
       res.json({
         receiptId,
         planId: SUBSCRIPTION_PLAN_ID,
-        amountInr: SUBSCRIPTION_AMOUNT_INR,
+        amountInr: pricing.amountInr,
         currency: 'INR',
         durationYears: SUBSCRIPTION_DURATION_YEARS,
         subscribedAt: subscribedAtDate.toISOString(),
         expiresAt: expiresAtDate.toISOString(),
         paymentMethod: methodLabel,
         razorpayPaymentId,
+        ...(pricing.referralCode ? { referralCode: pricing.referralCode } : {}),
         mode: 'razorpay',
       });
     } catch (err) {
@@ -2571,7 +3053,7 @@ async function startServer() {
     }
   });
 
-  // 11b. Redeem Referral / Discount Code (PRINCE -> ₹0.00 instant 7-Year Scholar Pass)
+  // 11b. Redeem Referral / Discount Code (PRINCE -> ₹0.00 instant 2-Year Premium Pass)
   app.post('/api/subscription/redeem-code', (req, res) => {
     try {
       const studentId = cleanText(req.body?.studentId, 128);
@@ -2599,7 +3081,7 @@ async function startServer() {
       expiresAtDate.setFullYear(expiresAtDate.getFullYear() + SUBSCRIPTION_DURATION_YEARS);
 
       const suffix = crypto.randomBytes(4).toString('hex').toUpperCase();
-      const receiptId = `PW-7YR-${FREE_REFERRAL_CODE}-${suffix}`;
+      const receiptId = `PW-2YR-${FREE_REFERRAL_CODE}-${suffix}`;
 
       res.json({
         receiptId,

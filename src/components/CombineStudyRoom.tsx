@@ -31,6 +31,7 @@ import {
   type StudyRoomChatMessage,
 } from '../utils/studyBuddyChat';
 import { StudyBuddyChatPanel } from './StudyBuddyChatPanel';
+import { GoogleMeetPanel } from './GoogleMeetPanel';
 
 type StudyCallMode = 'video' | 'voice';
 
@@ -1385,6 +1386,9 @@ export const CombineStudyRoom: React.FC<CombineStudyRoomProps> = ({
             </button>
           </form>
         </div>
+
+        {/* Google Meet Integration for HD Group Study Calls */}
+        <GoogleMeetPanel subject={selectedSubject} />
       </main>
     );
   }
@@ -1842,6 +1846,20 @@ export const CombineStudyRoom: React.FC<CombineStudyRoomProps> = ({
           )}
         </aside>
       </div>
+
+      {/* Google Meet Integration inside Active Study Room */}
+      <GoogleMeetPanel
+        subject={roomSubject || selectedSubject}
+        compact
+        onShareMeetLinkToChat={(meetingUri, meetingCode) => {
+          sendWs({
+            type: 'chat:send',
+            id: `meet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            text: `Join our Google Meet study call (${meetingCode}): ${meetingUri}`,
+            kind: 'chat',
+          });
+        }}
+      />
     </main>
   );
 };

@@ -95,6 +95,8 @@ export function mergeSyncedSubjectPaths(
         bestQuizScore: matched.bestQuizScore,
         lesson: matched.lesson,
         quiz: matched.quiz,
+        studentNotes: matched.studentNotes,
+        studentNotesUpdatedAt: matched.studentNotesUpdatedAt,
       };
     });
 

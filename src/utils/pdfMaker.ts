@@ -16,6 +16,47 @@ export interface PdfMakerOptions {
   includeRoadmapOverview: boolean;
 }
 
+function sanitizePdfText(raw: string): string {
+  return String(raw ?? '')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/¹/g, '^1')
+    .replace(/⁰/g, '^0')
+    .replace(/₀/g, '_0')
+    .replace(/₁/g, '_1')
+    .replace(/₂/g, '_2')
+    .replace(/ₙ/g, '_n')
+    .replace(/ᵢ/g, '_i')
+    .replace(/ₒ/g, '_o')
+    .replace(/½/g, '1/2')
+    .replace(/√/g, 'sqrt')
+    .replace(/−/g, '-')
+    .replace(/–/g, '-')
+    .replace(/—/g, ' - ')
+    .replace(/→/g, '->')
+    .replace(/⇒/g, '=>')
+    .replace(/°/g, ' deg')
+    .replace(/θ/g, 'theta')
+    .replace(/Δ/g, 'Delta')
+    .replace(/π/g, 'pi')
+    .replace(/α/g, 'alpha')
+    .replace(/β/g, 'beta')
+    .replace(/λ/g, 'lambda')
+    .replace(/Ω/g, 'Ohm')
+    .replace(/≠/g, '!=')
+    .replace(/≤/g, '<=')
+    .replace(/≥/g, '>=')
+    .replace(/≈/g, '~=')
+    .replace(/×/g, 'x')
+    .replace(/±/g, '+/-')
+    .replace(/⊥/g, ' perp ')
+    .replace(/∠/g, 'angle ')
+    .replace(/·/g, ' | ')
+    .replace(/•/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+}
+
 export function generateStudyGuidePdf(params: {
   profile: StudentProfile;
   subjectPath: SubjectPath;
@@ -44,7 +85,7 @@ export function generateStudyGuidePdf(params: {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(15, 23, 42);
-    doc.text(title, margin, y);
+    doc.text(sanitizePdfText(title), margin, y);
     y += 6;
     doc.setDrawColor(226, 232, 240);
     doc.line(margin, y, pageWidth - margin, y);
@@ -54,7 +95,7 @@ export function generateStudyGuidePdf(params: {
   const addBodyText = (text: string, indent = 0, boldPrefix?: string) => {
     doc.setFontSize(10);
     doc.setTextColor(51, 65, 85);
-    const fullText = boldPrefix ? `${boldPrefix} ${text}` : text;
+    const fullText = sanitizePdfText(boldPrefix ? `${boldPrefix} ${text}` : text);
     const lines = doc.splitTextToSize(fullText, maxWidth - indent) as string[];
     ensureSpace(lines.length * 14 + 6);
     doc.setFont('helvetica', 'normal');
@@ -70,7 +111,7 @@ export function generateStudyGuidePdf(params: {
   doc.setFontSize(9);
   doc.setTextColor(2, 132, 199);
   doc.text(
-    `PATHWISE STUDY GUIDE  |  ${profile.syllabus.toUpperCase()}  |  ${profile.classLevel.toUpperCase()}`,
+    sanitizePdfText(`PATHWISE STUDY GUIDE  |  ${profile.syllabus.toUpperCase()}  |  ${profile.classLevel.toUpperCase()}`),
     margin,
     y
   );
@@ -80,7 +121,7 @@ export function generateStudyGuidePdf(params: {
   doc.setFontSize(18);
   doc.setTextColor(15, 23, 42);
   const titleLines = doc.splitTextToSize(
-    `${subjectPath.subject}: ${module.title}`,
+    sanitizePdfText(`${subjectPath.subject}: ${module.title}`),
     maxWidth
   ) as string[];
   for (const line of titleLines) {
@@ -92,7 +133,7 @@ export function generateStudyGuidePdf(params: {
   doc.setFontSize(10);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    `Prepared for ${profile.name}  ·  Stage: ${module.stage}  ·  Est. ${module.estimatedMinutes} min`,
+    sanitizePdfText(`Prepared for ${profile.name}  |  Stage: ${module.stage}  |  Est. ${module.estimatedMinutes} min`),
     margin,
     y
   );
@@ -114,14 +155,17 @@ export function generateStudyGuidePdf(params: {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(11);
         doc.setTextColor(15, 23, 42);
-        doc.text(`${idx + 1}. ${c.heading}`, margin, y);
+        doc.text(sanitizePdfText(`${idx + 1}. ${c.heading}`), margin, y);
         y += 15;
         addBodyText(c.explanation, 8);
         if (c.formulaOrKeyRule) {
           doc.setFont('courier', 'bold');
           doc.setFontSize(9.5);
           doc.setTextColor(3, 105, 161);
-          const fLines = doc.splitTextToSize(`Formula / Rule: ${c.formulaOrKeyRule}`, maxWidth - 12) as string[];
+          const fLines = doc.splitTextToSize(
+            sanitizePdfText(`Formula / Rule: ${c.formulaOrKeyRule}`),
+            maxWidth - 12
+          ) as string[];
           ensureSpace(fLines.length * 13 + 8);
           for (const fl of fLines) {
             doc.text(fl, margin + 8, y);
@@ -203,9 +247,9 @@ export function generateStudyGuidePdf(params: {
     addSectionHeading(`6. Full ${subjectPath.subject} Syllabus Roadmap`);
     subjectPath.modules.forEach((m) => {
       addBodyText(
-        `${m.title} (${m.stage} · ${m.estimatedMinutes} min) — ${m.subtitle}`,
+        `${m.title} (${m.stage} | ${m.estimatedMinutes} min) - ${m.subtitle}`,
         4,
-        `0${m.order}.`
+        `${String(m.order).padStart(2, '0')}.`
       );
     });
   }
@@ -242,7 +286,7 @@ export function generateCrashRevisionPdf(pack: CrashRevisionPack, studentName: s
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(heading, margin, y);
+    doc.text(sanitizePdfText(heading), margin, y);
     y += 6;
     doc.setDrawColor(226, 232, 240);
     doc.line(margin, y, pageWidth - margin, y);
@@ -253,7 +297,7 @@ export function generateCrashRevisionPdf(pack: CrashRevisionPack, studentName: s
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
     doc.setFontSize(10);
     doc.setTextColor(51, 65, 85);
-    const lines = doc.splitTextToSize(text, maxWidth - indent) as string[];
+    const lines = doc.splitTextToSize(sanitizePdfText(text), maxWidth - indent) as string[];
     ensureSpace(lines.length * 14 + 6);
     for (const line of lines) {
       doc.text(line, margin + indent, y);
@@ -266,7 +310,7 @@ export function generateCrashRevisionPdf(pack: CrashRevisionPack, studentName: s
   doc.setFontSize(9);
   doc.setTextColor(2, 132, 199);
   doc.text(
-    `PATHWISE EXAM CRASH REVISION  |  ${pack.syllabus.toUpperCase()}  |  ${pack.classLevel.toUpperCase()}  |  ${pack.timeBudgetMinutes} MIN`,
+    sanitizePdfText(`PATHWISE EXAM CRASH REVISION  |  ${pack.syllabus.toUpperCase()}  |  ${pack.classLevel.toUpperCase()}  |  ${pack.timeBudgetMinutes} MIN`),
     margin,
     y
   );
@@ -275,12 +319,12 @@ export function generateCrashRevisionPdf(pack: CrashRevisionPack, studentName: s
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17);
   doc.setTextColor(15, 23, 42);
-  const titleLines = doc.splitTextToSize(pack.title, maxWidth) as string[];
+  const titleLines = doc.splitTextToSize(sanitizePdfText(pack.title), maxWidth) as string[];
   for (const line of titleLines) {
     doc.text(line, margin, y);
     y += 20;
   }
-  addLines(`Prepared for ${studentName} · Subject: ${pack.subject} · Strategy: ${pack.examStrategy}`);
+  addLines(`Prepared for ${studentName} | Subject: ${pack.subject} | Strategy: ${pack.examStrategy}`);
 
   addHeading('1. High-Yield Exam Topics');
   pack.highYieldTopics.forEach((t, idx) => {
@@ -348,7 +392,7 @@ export function generatePreviousYearPaperPdf(
     doc.setFont('helvetica', opts?.bold ? 'bold' : 'normal');
     doc.setFontSize(fontSize);
     doc.setTextColor(color[0], color[1], color[2]);
-    const lines = doc.splitTextToSize(text, maxWidth - indent) as string[];
+    const lines = doc.splitTextToSize(sanitizePdfText(text), maxWidth - indent) as string[];
     const lineHeight = Math.round(fontSize * 1.4);
     ensureSpace(lines.length * lineHeight + 6);
     for (const line of lines) {
@@ -362,7 +406,7 @@ export function generatePreviousYearPaperPdf(
   doc.setFontSize(9);
   doc.setTextColor(2, 132, 199);
   doc.text(
-    `PATHWISE PRACTICE PAPER  |  ${paper.syllabus.toUpperCase()}  |  ${paper.classLevel.toUpperCase()}  |  ${paper.year.toUpperCase()}`,
+    sanitizePdfText(`PATHWISE PRACTICE PAPER  |  ${paper.syllabus.toUpperCase()}  |  ${paper.classLevel.toUpperCase()}  |  ${paper.year.toUpperCase()}`),
     margin,
     y
   );

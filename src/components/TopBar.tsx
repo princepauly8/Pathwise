@@ -1,7 +1,7 @@
 import React from 'react';
-import { Bell, BellRing, CheckCircle2, Flame, Lock, Moon, Sparkles, Sun } from 'lucide-react';
+import { Bell, BellRing, CheckCircle2, Flame, HelpCircle, Lock, Moon, Sparkles, Sun, Trophy } from 'lucide-react';
 import type { StudentProfile, WorkspaceView } from '../types/study';
-import { DEFAULT_LANGUAGE } from '../utils/languages';
+import { computeStudyGameStats } from '../utils/achievements';
 import { calculateStudyStreak } from '../utils/learningPath';
 import {
   SUBSCRIPTION_DURATION_YEARS,
@@ -10,7 +10,6 @@ import {
   isPremiumView,
 } from '../utils/subscription';
 import type { ResolvedTheme } from '../utils/theme';
-import { LanguageSelect } from './LanguageSelect';
 
 interface TopBarProps {
   activeProfile: StudentProfile | null;
@@ -22,10 +21,10 @@ interface TopBarProps {
   resolvedTheme: ResolvedTheme;
   onToggleTheme: () => void;
   onSelectView: (view: WorkspaceView) => void;
-  onChangeLanguage: (language: string) => void;
   onOpenAlerts: () => void;
   onOpenSubscription: () => void;
   onOpenProfileModal: () => void;
+  onOpenTutorial: () => void;
   onLoadSample: () => void;
   onOpenAuth: () => void;
 }
@@ -51,10 +50,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   resolvedTheme,
   onToggleTheme,
   onSelectView,
-  onChangeLanguage,
   onOpenAlerts,
   onOpenSubscription,
   onOpenProfileModal,
+  onOpenTutorial,
   onLoadSample,
   onOpenAuth,
 }) => {
@@ -62,27 +61,33 @@ export const TopBar: React.FC<TopBarProps> = ({
   const activeSubState = activeProfile
     ? getSubscriptionState(activeProfile.subscription, activeProfile.createdAt)
     : null;
+  const gameStats = activeProfile ? computeStudyGameStats(activeProfile) : null;
 
   return (
     <header className="sticky top-0 z-30 bg-[var(--pw-bg)]/95 backdrop-blur-sm border-b border-[var(--pw-border)] transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5 xl:gap-4">
-        {/* Zone 1: Single-element brand wordmark */}
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2.5 xl:gap-4">
+        {/* Zone 1: Brand logo & wordmark */}
         <a
           href="#top"
           onClick={(e) => {
             e.preventDefault();
             if (activeProfile) onSelectView('paths');
           }}
-          className="font-display text-xl font-semibold tracking-tight text-[var(--pw-text)] whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-lg sm:text-xl font-semibold tracking-tight text-[var(--pw-text)] whitespace-nowrap shrink-0"
         >
-          Pathwise
+          <img
+            src="/assets/aistudio/Pathwise_6bcbd80f.jpeg"
+            alt="Pathwise logo"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover object-center bg-black ring-1 ring-slate-200 dark:ring-slate-700/80 shrink-0"
+          />
+          <span>Pathwise</span>
         </a>
 
         {/* Zone 2: Clean single-line navigation links */}
         {activeProfile ? (
           <nav
             aria-label="Primary workspace navigation"
-            className="hidden 2xl:flex items-center gap-4 text-[13px] font-medium"
+            className="hidden xl:flex items-center gap-4 text-[13px] font-medium"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeView === item.id;
@@ -95,7 +100,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   aria-current={isActive ? 'page' : undefined}
                   title={
                     isLockedPremium
-                      ? `${item.label} requires Premium (₹${SUBSCRIPTION_PRICE_INR} / ${SUBSCRIPTION_DURATION_YEARS} Yrs or referral code)`
+                      ? `${item.label} requires Premium (₹${SUBSCRIPTION_PRICE_INR} / ${SUBSCRIPTION_DURATION_YEARS} Yrs or discount code)`
                       : undefined
                   }
                   className={`inline-flex items-center gap-1 py-1 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
@@ -134,8 +139,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="hidden md:block" />
         )}
 
-        {/* Zone 3: Theme toggle + Language selector + Study streak counter + primary profile/auth action */}
-        <div className="flex items-center gap-2 2xl:gap-2.5 shrink-0">
+        {/* Zone 3: Tutorial + Theme toggle + XP level + Study streak counter + Alerts + Profile/Auth */}
+        <div className="flex items-center gap-1 sm:gap-2 xl:gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            data-testid="topbar-tutorial-btn"
+            aria-label="Open app usage tutorial"
+            title="How to use Pathwise — Interactive App Tutorial"
+            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0284C7] dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+          >
+            <HelpCircle className="w-4 h-4" aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -143,7 +159,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-pressed={isDark}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
           >
             {isDark ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -154,14 +170,28 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {activeProfile ? (
             <>
-              <div className="hidden sm:block">
-                <LanguageSelect
-                  id="topbar-language-select"
-                  value={activeProfile.language || DEFAULT_LANGUAGE}
-                  onChange={onChangeLanguage}
-                  compact
-                />
-              </div>
+              {gameStats && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectView('paths');
+                    window.setTimeout(() => {
+                      document
+                        .getElementById('streak-achievements')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 60);
+                  }}
+                  title={`Level ${gameStats.level} · ${gameStats.rankTitle} · ${gameStats.totalXp} XP · ${gameStats.lessonBadgesEarned} lesson badges`}
+                  aria-label={`Level ${gameStats.level}, ${gameStats.totalXp} XP`}
+                  data-testid="topbar-xp-level"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-[#0284C7] dark:text-sky-400 shrink-0" aria-hidden="true" />
+                  <span className="font-mono text-xs font-semibold tabular-nums text-[var(--pw-text)]">
+                    Lv.{gameStats.level}
+                  </span>
+                </button>
+              )}
 
               {(() => {
                 const streak = calculateStudyStreak(activeProfile.completedDates);
@@ -186,7 +216,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     title={tooltip}
                     aria-label={tooltip}
                     data-testid="study-streak-counter"
-                    className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Flame
                       className={`w-4 h-4 shrink-0 ${
@@ -220,7 +250,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ? `Study notifications: ${urgentAlertCount} due now`
                     : `Study notifications: ${alertCount} reminders`
                 }
-                className={`relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                className={`relative inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                   urgentAlertCount > 0
                     ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
                     : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -249,8 +279,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                   data-testid="subscription-status-btn"
                   title={
                     activeSubState.isActivePass
-                      ? `${SUBSCRIPTION_DURATION_YEARS}-Year Scholar Pass active until ${activeSubState.passExpiryDateLabel} (Combine Study & Buddy AI unlocked)`
-                      : `Unlock Combine Study & Buddy AI with the ${SUBSCRIPTION_DURATION_YEARS}-Year Pass (₹${SUBSCRIPTION_PRICE_INR})`
+                      ? `${activeSubState.subscription.durationYears}-Year Premium Pass active until ${activeSubState.passExpiryDateLabel} (Combine Study & Buddy AI unlocked)`
+                      : `Unlock Combine Study & Buddy AI with the ${SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass (₹${SUBSCRIPTION_PRICE_INR})`
                   }
                   className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeSubState.isActivePass
@@ -261,7 +291,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   {activeSubState.isActivePass ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>{SUBSCRIPTION_DURATION_YEARS}-Year Pass</span>
+                      <span>{activeSubState.subscription.durationYears}-Yr Premium</span>
                     </>
                   ) : (
                     <>
@@ -277,7 +307,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={onOpenProfileModal}
                 data-testid="profile-settings-btn"
-                className="px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-[var(--pw-text)] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[145px] 2xl:max-w-[195px] truncate"
+                className="px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-medium text-[var(--pw-text)] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer max-w-[76px] sm:max-w-[155px] xl:max-w-[195px] truncate"
               >
                 {activeProfile.name.split(' ')[0]} · {activeProfile.classLevel} · {activeProfile.syllabus}
               </button>
@@ -304,11 +334,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Compact secondary navigation strip for viewports below 2xl */}
+      {/* Compact secondary navigation strip for mobile & tablet viewports below xl */}
       {activeProfile && (
         <nav
           aria-label="Mobile workspace navigation"
-          className="2xl:hidden border-t border-[var(--pw-border)] px-4 sm:px-6 overflow-x-auto flex items-center gap-5 h-11"
+          className="xl:hidden border-t border-[var(--pw-border)] px-4 sm:px-6 overflow-x-auto flex items-center gap-5 h-10"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeView === item.id;

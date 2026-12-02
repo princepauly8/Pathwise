@@ -40,6 +40,7 @@ test('security rules synchronize exact maxLength and array bounds with firebase-
   assert.ok(rulesText.includes(`data.overview.size() <= ${pathProps.overview.maxLength}`));
   assert.ok(rulesText.includes(`data.focusStrategy.size() <= ${pathProps.focusStrategy.maxLength}`));
   assert.ok(rulesText.includes(`data.adaptationNote.size() <= ${pathProps.adaptationNote.maxLength}`));
+  assert.ok(rulesText.includes('data.modules.size() <= 30'));
 });
 
 test('security rules cover every Firestore collection path declared in firebase-blueprint.json', () => {
@@ -61,17 +62,19 @@ test('security rules validate language preference and bounded youtubeClasses rec
   assert.ok(rulesText.includes(`data.language.size() <= ${studentProps.language.maxLength}`));
   assert.match(rulesText, /function isValidYouTubeClass\(data, userId, classId\)/);
   assert.ok(rulesText.includes('data.questions.size() <= 60'));
+  assert.ok(rulesText.includes('data.importantQuestions.size() <= 15'));
   assert.ok(rulesText.includes('data.keyTakeaways.size() <= 8'));
   assert.ok(rulesText.includes("data.videoId.matches('^[a-zA-Z0-9_\\\\-]{11}$')"));
 });
 
-test('security rules enforce ₹200 7-year subscription bounds, PRINCE ₹0 guard, and action-based update', () => {
+test('security rules enforce ₹200 2-year subscription bounds, PRINCE ₹0 guard, and action-based update', () => {
   assert.match(rulesText, /function isValidSubscriptionMap\(sub\)/);
-  assert.ok(rulesText.includes("'scholar_7yr_200inr'"));
+  assert.ok(rulesText.includes("'scholar_2yr_200inr'"));
   assert.ok(rulesText.includes('sub.amountInr == 200'));
+  assert.ok(rulesText.includes("sub.amountInr == 150 && 'referralCode' in sub && sub.referralCode == 'PATHWISE'"));
   assert.ok(rulesText.includes("sub.amountInr == 0 && 'referralCode' in sub && sub.referralCode == 'PRINCE'"));
   assert.ok(rulesText.includes("sub.currency == 'INR'"));
-  assert.ok(rulesText.includes('sub.durationYears == 7'));
+  assert.ok(rulesText.includes('sub.durationYears in [2, 7]'));
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\[\s*'subscription',\s*'updatedAt'\s*\]\)/);
 });
 
@@ -80,6 +83,15 @@ test('security rules validate bounded study reminders settings and action-based 
   assert.ok(rulesText.includes('rem.topicAlerts.size() <= 20'));
   assert.ok(rulesText.includes("rem.dailyStudyTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')"));
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\[\s*'reminders',\s*'updatedAt'\s*\]\)/);
+});
+
+test('security rules validate bounded dailyStudyLog map and atomic daily study time update', () => {
+  assert.match(rulesText, /function isValidDailyStudyLog\(log\)/);
+  assert.ok(rulesText.includes('log.size() <= 90'));
+  assert.match(
+    rulesText,
+    /affectedKeys\(\)\.hasOnly\(\[\s*'dailyStudyLog',\s*'completedDates',\s*'updatedAt'\s*\]\)/
+  );
 });
 
 

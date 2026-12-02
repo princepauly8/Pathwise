@@ -32,6 +32,11 @@ export const SYLLABUS_BOARDS: SyllabusOption[] = [
     description: 'State syllabus textbooks, blueprint weightage, and regional board papers.',
   },
   {
+    id: 'Kerala SCERT',
+    label: 'Kerala SCERT',
+    description: 'Kerala State SCERT textbooks, SSLC / Plus Two blueprints, and focus-area chapters.',
+  },
+  {
     id: 'IB (International Baccalaureate)',
     label: 'IB',
     description: 'Inquiry-based conceptual frameworks, criterion rubrics, and paper 1/2 styles.',
@@ -42,11 +47,83 @@ export const SYLLABUS_BOARDS: SyllabusOption[] = [
     description: 'Cambridge syllabus objectives, structured data analysis, and past-paper drills.',
   },
   {
+    id: 'NIOS / Open School',
+    label: 'NIOS / Open School',
+    description: 'Self-paced NIOS secondary & senior secondary modules and exam blueprints.',
+  },
+  {
     id: 'Competitive / Entrance',
     label: 'Competitive / Entrance',
     description: 'High-speed problem solving, aptitude drills, and objective exam shortcuts.',
   },
 ];
+
+export function formatChapterNumber(order: number): string {
+  const safe = Math.max(1, Math.round(Number(order) || 1));
+  return String(safe).padStart(2, '0');
+}
+
+export function createCustomChapterModule(params: {
+  subject: string;
+  order: number;
+  title: string;
+  stage?: LearningModule['stage'];
+  focus?: string;
+}): LearningModule {
+  const cleanTitle = params.title.trim().slice(0, 120);
+  const cleanFocus = params.focus?.trim().slice(0, 200) || '';
+  const slug = params.subject
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 16) || 'ch';
+
+  return {
+    id: `${slug}-custom-${Date.now()}-${params.order}`,
+    order: params.order,
+    stage: params.stage || 'Core Mechanics',
+    title: cleanTitle,
+    subtitle:
+      cleanFocus ||
+      `Focused syllabus chapter covering core concepts, worked examples, and exam drills for ${cleanTitle}`,
+    estimatedMinutes: 30,
+    concepts: [
+      `${cleanTitle} Core Principles`,
+      'Key Formulas & Definitions',
+      'Board Exam Problem Patterns',
+    ],
+    objectives: [
+      `Master the foundational definitions and rules of ${cleanTitle}.`,
+      `Solve structured board-style problems from ${cleanTitle} with accuracy.`,
+      `Revise high-yield short notes and avoid common exam mistakes.`,
+    ],
+    whyItMatters: `Builds complete syllabus mastery in ${params.subject} and prepares you for full-syllabus exams.`,
+    status: 'up_next',
+  };
+}
+
+export function appendCustomChapterToPath(
+  path: SubjectPath,
+  params: { title: string; stage?: LearningModule['stage']; focus?: string }
+): SubjectPath {
+  const nextOrder = path.modules.length + 1;
+  const newMod = createCustomChapterModule({
+    subject: path.subject,
+    order: nextOrder,
+    title: params.title,
+    stage: params.stage,
+    focus: params.focus,
+  });
+
+  const hasInProgress = path.modules.some((m) => m.status === 'in_progress');
+  const modToAdd: LearningModule = hasInProgress ? newMod : { ...newMod, status: 'in_progress' };
+
+  return {
+    ...path,
+    modules: [...path.modules, modToAdd].slice(0, 30),
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 export const CLASS_LEVELS: ClassLevelOption[] = [
   {
@@ -933,10 +1010,14 @@ export function createSampleStudentProfile(): StudentProfile {
             },
           ],
           shortNotes: [
-            'Always convert to ax² + bx + c = 0 before reading a, b, and c.',
-            'Δ > 0 → 2 distinct real roots; Δ = 0 → 2 equal real roots; Δ < 0 → no real roots.',
-            'Quick root check: sum α + β = −b/a and product αβ = c/a.',
-            'In word problems, always reject physically impossible negative lengths or times.',
+            'Standard Form: Always rewrite as ax² + bx + c = 0 (a ≠ 0) before identifying a, b, and c.',
+            'Discriminant Rule: Δ = b² − 4ac decides root nature before you solve.',
+            'Δ > 0 → 2 distinct real roots; Δ = 0 → 2 equal real roots (−b/2a); Δ < 0 → no real roots.',
+            'Quadratic Formula: x = (−b ± √(b² − 4ac)) / 2a works for every quadratic equation.',
+            'Vieta Verification: Sum of roots α + β = −b/a and Product of roots α·β = c/a.',
+            'Middle-Term Splitting works cleanly whenever Δ is a perfect square (0, 1, 4, 9, 16, 25...).',
+            'Exam Trap: If a coefficient contains k (like kx² + ...), always reject k = 0 because a ≠ 0.',
+            'Word Problems: Reject negative lengths, ages, or times and write units in the final answer.',
           ],
           studyShortcuts: [
             {
@@ -1061,10 +1142,14 @@ export function createSampleStudentProfile(): StudentProfile {
             },
           ],
           shortNotes: [
-            'SOH-CAH-TOA defines sin, cos, tan strictly relative to the chosen acute angle θ.',
-            '3 Master Identities: sin²θ + cos²θ = 1 | 1 + tan²θ = sec²θ | 1 + cot²θ = cosec²θ.',
-            'Exact values: sin(0°, 30°, 45°, 60°, 90°) = √0/2, √1/2, √2/2, √3/2, √4/2.',
-            'cos values are simply the reverse order of sin values from 0° to 90°.',
+            'SOH-CAH-TOA: sin θ = Opp/Hyp, cos θ = Adj/Hyp, tan θ = Opp/Adj = sin θ / cos θ.',
+            'Reciprocal Pairs: cosec θ = 1/sin θ, sec θ = 1/cos θ, cot θ = 1/tan θ = cos θ / sin θ.',
+            'Master Identity 1: sin²θ + cos²θ = 1 → sin²θ = 1 − cos²θ and cos²θ = 1 − sin²θ.',
+            'Master Identity 2: 1 + tan²θ = sec²θ → sec²θ − tan²θ = 1 = (sec θ − tan θ)(sec θ + tan θ).',
+            'Master Identity 3: 1 + cot²θ = cosec²θ → cosec²θ − cot²θ = 1.',
+            'Exact sin values (0°, 30°, 45°, 60°, 90°): √0/2, √1/2, √2/2, √3/2, √4/2.',
+            'cos values are simply the exact reverse order of sin values from 0° to 90°.',
+            'Proof Strategy: Convert LHS into sin θ & cos θ, take LCM, and apply algebraic factoring.',
           ],
           studyShortcuts: [
             {
@@ -1172,6 +1257,166 @@ export function createSampleStudentProfile(): StudentProfile {
           'Series intuition prepares students directly for discrete math, sequences, and financial modeling.',
         status: 'up_next',
       },
+      {
+        id: 'math-5',
+        order: 5,
+        stage: 'Foundations',
+        title: 'Real Numbers & Fundamental Theorem of Arithmetic',
+        subtitle: 'Prime factorization, HCF × LCM = a × b, and irrationality proofs',
+        estimatedMinutes: 25,
+        concepts: ['Unique Prime Factorization', 'HCF & LCM Relations', 'Irrationality of √2, √3, √5'],
+        objectives: [
+          'Express composite integers uniquely as products of prime powers.',
+          'Compute HCF and LCM rapidly and verify HCF(a,b) × LCM(a,b) = a × b.',
+          'Write rigorous proof-by-contradiction arguments for irrational numbers.',
+        ],
+        whyItMatters: 'Builds number-theory accuracy and guarantees reliable 3-mark proof points in exams.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-6',
+        order: 6,
+        stage: 'Foundations',
+        title: 'Polynomials: Zeroes & Coefficient Relationships',
+        subtitle: 'Graphical meaning of zeroes and quadratic polynomial construction',
+        estimatedMinutes: 25,
+        concepts: ['Graphical Zeroes', 'Sum α + β = −b/a', 'Product αβ = c/a'],
+        objectives: [
+          'Read the number of real zeroes directly from x-axis intersections of a graph.',
+          'Verify sum and product relations between zeroes and coefficients.',
+          'Construct a quadratic polynomial directly from given sum and product of zeroes.',
+        ],
+        whyItMatters: 'Connects algebraic factoring to curve sketching across higher math.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-7',
+        order: 7,
+        stage: 'Core Mechanics',
+        title: 'Pair of Linear Equations in Two Variables',
+        subtitle: 'Consistency ratios, substitution, and elimination methods',
+        estimatedMinutes: 30,
+        concepts: ['a₁/a₂ vs b₁/b₂ vs c₁/c₂', 'Substitution Method', 'Elimination Method'],
+        objectives: [
+          'Classify pairs of lines as intersecting, parallel, or coincident from coefficient ratios.',
+          'Solve two-variable linear systems cleanly using substitution and elimination.',
+          'Model downstream/upstream, digit, and age problems into linear equations.',
+        ],
+        whyItMatters: 'Linear systems are the backbone of economics, optimization, and linear algebra.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-8',
+        order: 8,
+        stage: 'Core Mechanics',
+        title: 'Triangles: Similarity & Basic Proportionality Theorem',
+        subtitle: 'Thales Theorem (BPT) and AA, SAS, SSS similarity proofs',
+        estimatedMinutes: 35,
+        concepts: ['Basic Proportionality Theorem (BPT)', 'AA / SAS / SSS Similarity', 'Ratio of Corresponding Sides'],
+        objectives: [
+          'State and prove the Basic Proportionality Theorem (Thales Theorem).',
+          'Identify similar triangles and write properly ordered vertex correspondences.',
+          'Apply similarity ratios to solve shadow, height, and geometric proof problems.',
+        ],
+        whyItMatters: 'One of the highest-weightage theorem chapters in board mathematics.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-9',
+        order: 9,
+        stage: 'Core Mechanics',
+        title: 'Some Applications of Trigonometry (Heights & Distances)',
+        subtitle: 'Angles of elevation, angles of depression, and two-triangle problems',
+        estimatedMinutes: 25,
+        concepts: ['Angle of Elevation', 'Angle of Depression', 'Dual Right-Triangle Setup'],
+        objectives: [
+          'Draw accurate labeled diagrams from word descriptions of towers, ships, and buildings.',
+          'Use tan 30°, tan 45°, and tan 60° to solve multi-step height and distance questions.',
+          'Verify answers using rationalized surds (√3 ≈ 1.732).',
+        ],
+        whyItMatters: 'Converts trigonometric ratios directly into guaranteed 5-mark board word problems.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-10',
+        order: 10,
+        stage: 'Applied Practice',
+        title: 'Circles: Tangents & Perpendicular Radius Theorems',
+        subtitle: 'Tangent perpendicularity and equal tangents from an external point',
+        estimatedMinutes: 25,
+        concepts: ['Radius ⊥ Tangent at Contact Point', 'Equal External Tangents', 'Cyclic Quadrilateral Angles'],
+        objectives: [
+          'Prove that the tangent at any point of a circle is perpendicular to the radius.',
+          'Prove that lengths of two tangents drawn from an external point are equal.',
+          'Solve angle-chasing and perimeter problems with inscribed circles.',
+        ],
+        whyItMatters: 'Essential geometric proof chapter with predictable high-scoring board theorems.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-11',
+        order: 11,
+        stage: 'Applied Practice',
+        title: 'Areas Related to Circles: Sectors & Segments',
+        subtitle: 'Arc length, area of sectors, and minor/major segment calculations',
+        estimatedMinutes: 25,
+        concepts: ['Arc Length (θ/360) × 2πr', 'Sector Area (θ/360) × πr²', 'Segment = Sector − Triangle'],
+        objectives: [
+          'Calculate arc lengths and sector areas for central angles of 60°, 90°, and 120°.',
+          'Compute areas of minor and major segments by subtracting triangle areas.',
+          'Solve clock-hand, windshield-wiper, and horse-grazing area word problems.',
+        ],
+        whyItMatters: 'Direct formula application chapter that boosts exam speed and accuracy.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-12',
+        order: 12,
+        stage: 'Applied Practice',
+        title: 'Surface Areas and Volumes of Combined Solids',
+        subtitle: 'CSA, TSA, and volume of cones, cylinders, spheres, and hemispheres',
+        estimatedMinutes: 35,
+        concepts: ['Combined Solid Surface Area', 'Volume Conservation', 'Slant Height l = √(r² + h²)'],
+        objectives: [
+          'Distinguish exposed surface area from hidden joining faces in composite solids.',
+          'Compute total surface area and volume of capsules, tents, and hollowed cylinders.',
+          'Avoid unit-conversion mistakes between cm³, m³, and litres.',
+        ],
+        whyItMatters: 'Tests spatial visualization and multi-step mensuration calculation accuracy.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-13',
+        order: 13,
+        stage: 'Synthesis & Mastery',
+        title: 'Statistics: Mean, Median & Mode of Grouped Data',
+        subtitle: 'Assumed-mean, step-deviation, modal class, and cumulative frequency ogives',
+        estimatedMinutes: 30,
+        concepts: ['Direct & Assumed-Mean Methods', 'Grouped Mode Formula', 'Empirical Rule: 3 Median = Mode + 2 Mean'],
+        objectives: [
+          'Compute mean of grouped frequency tables accurately using assumed-mean shortcuts.',
+          'Find median and mode using class limits, cumulative frequency, and class width h.',
+          'Solve missing-frequency problems when mean or median is provided.',
+        ],
+        whyItMatters: 'High-weightage data chapter with clean formulaic steps for full board marks.',
+        status: 'up_next',
+      },
+      {
+        id: 'math-14',
+        order: 14,
+        stage: 'Synthesis & Mastery',
+        title: 'Probability: Theoretical Events & Sample Spaces',
+        subtitle: 'Coins, dice, playing cards, complementary events, and certainty bounds',
+        estimatedMinutes: 20,
+        concepts: ['P(E) = Favourable / Total', 'Complementary Rule P(E) + P(not E) = 1', '52-Card & 2-Dice Sample Spaces'],
+        objectives: [
+          'Construct complete sample spaces for 2 coins, 3 coins, 2 dice, and a 52-card deck.',
+          'Use complementary probability P(not E) = 1 − P(E) to solve "at least one" questions fast.',
+          'Verify that every probability lies strictly in 0 ≤ P(E) ≤ 1.',
+        ],
+        whyItMatters: 'Fastest high-scoring chapter on board exams and core foundation for data science.',
+        status: 'up_next',
+      },
     ],
   };
 
@@ -1225,10 +1470,14 @@ export function createSampleStudentProfile(): StudentProfile {
             },
           ],
           shortNotes: [
-            'Object distance u is ALWAYS negative in Cartesian convention.',
-            'Concave mirror has negative f; convex mirror has positive f.',
-            'Mirror formula has a PLUS sign: 1/v + 1/u = 1/f (unlike lenses which use minus).',
-            'Negative m → Real & Inverted; Positive m → Virtual & Erect.',
+            'Object distance u is ALWAYS negative in Cartesian sign convention.',
+            'Concave mirror has negative focal length (f < 0); convex mirror has positive f (f > 0).',
+            'Focal length equals half the radius of curvature: f = R / 2.',
+            'Mirror formula has a PLUS sign: 1/v + 1/u = 1/f (lenses use minus).',
+            'Magnification m = hᵢ / hₒ = −v / u; negative m = real & inverted, positive m = virtual & erect.',
+            'Convex mirror ALWAYS forms a Virtual, Erect, Diminished (VED) image.',
+            'Concave mirror forms a virtual magnified image ONLY when object is between Pole P and Focus F.',
+            'Exam Trap: Always write units (cm) and state nature + position + size of image for full marks.',
           ],
           studyShortcuts: [
             {
@@ -1337,6 +1586,182 @@ export function createSampleStudentProfile(): StudentProfile {
           'Unifies electricity and magnetism and explains how motors, speakers, and MRI coils work.',
         status: 'up_next',
       },
+      {
+        id: 'phy-4',
+        order: 4,
+        stage: 'Foundations',
+        title: 'Light: Refraction, Snell’s Law & Spherical Lenses',
+        subtitle: 'Refractive index, thin lens formula, magnification, and lens power in dioptres',
+        estimatedMinutes: 30,
+        concepts: ['Snell’s Law n = sin i / sin r', 'Lens Formula 1/v − 1/u = 1/f', 'Power P = 1/f (in metres)'],
+        objectives: [
+          'Calculate absolute and relative refractive indices from speeds of light.',
+          'Apply the lens formula 1/v − 1/u = 1/f with Cartesian sign conventions.',
+          'Compute combined optical power in dioptres (D) for lenses in contact.',
+        ],
+        whyItMatters: 'Direct companion to spherical mirrors and a guaranteed board numerical source.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-5',
+        order: 5,
+        stage: 'Core Mechanics',
+        title: 'The Human Eye and the Colourful World',
+        subtitle: 'Power of accommodation, myopia/hypermetropia correction, prism dispersion & scattering',
+        estimatedMinutes: 25,
+        concepts: ['Myopia vs Hypermetropia', 'Prism Dispersion (VIBGYOR)', 'Atmospheric Refraction & Tyndall Effect'],
+        objectives: [
+          'Diagnose myopia, hypermetropia, and presbyopia and compute corrective lens power.',
+          'Explain twinkling of stars, advanced sunrise, blue sky, and reddish sunset.',
+          'Draw neat labeled ray diagrams for glass prism refraction and dispersion.',
+        ],
+        whyItMatters: 'Links optics directly to vision science and atmospheric phenomena.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-6',
+        order: 6,
+        stage: 'Core Mechanics',
+        title: 'Heating Effect of Current & Domestic Electric Circuits',
+        subtitle: 'Joule’s law H = I²Rt, kilowatt-hour billing, fuse rating, and earthing safety',
+        estimatedMinutes: 25,
+        concepts: ['Joule’s Law H = I²Rt', '1 kWh = 3.6 × 10⁶ J', 'Live, Neutral & Earth Wires'],
+        objectives: [
+          'Calculate heat generated in resistors and monthly electricity bills in kWh.',
+          'Explain why household appliances are wired in parallel with series fuses/MCBs.',
+          'Distinguish overloading from short-circuiting and explain earthing protection.',
+        ],
+        whyItMatters: 'Connects circuit calculations to real household safety and energy bills.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-7',
+        order: 7,
+        stage: 'Core Mechanics',
+        title: 'Electromagnetic Induction, AC & DC Generators',
+        subtitle: 'Faraday’s induction, Fleming’s Right-Hand Rule, and alternating vs direct current',
+        estimatedMinutes: 25,
+        concepts: ['Induced Current', 'Fleming’s Right-Hand Rule', 'AC vs DC Transmission'],
+        objectives: [
+          'Predict induced current direction when magnetic flux through a coil changes.',
+          'Compare slip rings (AC) and split-ring commutators (DC) conceptually.',
+          'Explain why power grids transmit alternating current at high voltage.',
+        ],
+        whyItMatters: 'Explains how turbines, wind farms, and power stations generate modern electricity.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-8',
+        order: 8,
+        stage: 'Applied Practice',
+        title: 'Motion, Velocity-Time Graphs & Kinematics Equations',
+        subtitle: 'Uniform acceleration, graphical slope/area interpretation, and equations of motion',
+        estimatedMinutes: 25,
+        concepts: ['v = u + at', 's = ut + ½at²', 'v² − u² = 2as'],
+        objectives: [
+          'Read acceleration from v–t graph slope and displacement from area under the curve.',
+          'Select the right kinematic equation based on known and target variables.',
+          'Analyze free-fall motion under uniform gravitational acceleration g.',
+        ],
+        whyItMatters: 'Core mechanics foundation required for senior-secondary physics and entrance tests.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-9',
+        order: 9,
+        stage: 'Applied Practice',
+        title: 'Force, Newton’s Laws & Conservation of Momentum',
+        subtitle: 'Inertia, F = ma, impulse, and recoil velocity in closed collisions',
+        estimatedMinutes: 30,
+        concepts: ['Inertia & First Law', 'F = ma = Δp / Δt', 'm₁u₁ + m₂u₂ = m₁v₁ + m₂v₂'],
+        objectives: [
+          'Apply Newton’s three laws to free-body diagrams and everyday force pairs.',
+          'Solve gun-recoil and elastic/inelastic collision problems using momentum conservation.',
+          'Explain seatbelts and cricket-catching follow-through via impulse F·Δt = Δp.',
+        ],
+        whyItMatters: 'Central pillar of classical mechanics across all physics syllabi.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-10',
+        order: 10,
+        stage: 'Applied Practice',
+        title: 'Gravitation, Buoyancy & Archimedes’ Principle',
+        subtitle: 'Universal law of gravitation, mass vs weight, thrust, pressure, and flotation',
+        estimatedMinutes: 25,
+        concepts: ['F = G·m₁m₂/r²', 'Mass vs Weight (W = mg)', 'Archimedes’ Buoyant Force'],
+        objectives: [
+          'Compute gravitational attraction and compare weight on Earth versus the Moon.',
+          'Explain floating and sinking using relative density and displaced fluid weight.',
+          'Solve numerical problems on pressure P = F/A and thrust.',
+        ],
+        whyItMatters: 'Bridges orbital mechanics with fluid statics and engineering design.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-11',
+        order: 11,
+        stage: 'Applied Practice',
+        title: 'Work, Energy Transformation & Mechanical Power',
+        subtitle: 'Kinetic energy, gravitational potential energy, conservation of mechanical energy',
+        estimatedMinutes: 25,
+        concepts: ['Work W = F·s·cos θ', 'KE = ½mv² & PE = mgh', 'Conservation of Energy'],
+        objectives: [
+          'Determine positive, negative, and zero work conditions accurately.',
+          'Track kinetic-to-potential energy exchange in pendulums and falling objects.',
+          'Compute mechanical power in watts and link energy usage to joules.',
+        ],
+        whyItMatters: 'Energy conservation simplifies mechanics problems that are messy with forces alone.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-12',
+        order: 12,
+        stage: 'Synthesis & Mastery',
+        title: 'Sound Waves, Echoes & Ultrasonic Applications',
+        subtitle: 'Longitudinal waves, v = fλ, reverberation, SONAR, and human ear mechanics',
+        estimatedMinutes: 25,
+        concepts: ['Wave Speed v = fλ', 'Echo Minimum Distance (17.2 m)', 'SONAR Depth Formula d = vt/2'],
+        objectives: [
+          'Relate frequency, wavelength, amplitude, and pitch/loudness of sound waves.',
+          'Calculate ocean depth and obstacle distances using SONAR echo timing.',
+          'Distinguish infrasound, audible range (20 Hz–20 kHz), and ultrasound uses.',
+        ],
+        whyItMatters: 'Introduces wave physics used in acoustics, medical imaging, and optics.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-13',
+        order: 13,
+        stage: 'Synthesis & Mastery',
+        title: 'Sources of Energy & Sustainable Power Systems',
+        subtitle: 'Solar cells, wind, hydro, nuclear fission/fusion, and environmental efficiency',
+        estimatedMinutes: 20,
+        concepts: ['Renewable vs Non-Renewable', 'Solar & Wind Efficiency', 'Nuclear Fission & Fusion'],
+        objectives: [
+          'Compare energy conversion chains in thermal, hydro, solar, and wind plants.',
+          'Evaluate trade-offs of nuclear energy, biomass, and geothermal power.',
+          'Structure high-scoring comparative board answers on clean energy.',
+        ],
+        whyItMatters: 'Connects physics energy principles to real-world climate and power engineering.',
+        status: 'up_next',
+      },
+      {
+        id: 'phy-14',
+        order: 14,
+        stage: 'Synthesis & Mastery',
+        title: 'Physics Practicals: Ray Diagrams, Resistors & Error Checks',
+        subtitle: 'Board lab experiments, Ohm’s law V–I graph, glass slab lateral shift, and viva prep',
+        estimatedMinutes: 25,
+        concepts: ['V–I Graph Slope = R', 'Glass Slab ∠i = ∠e', 'Focal Length Distant-Object Method'],
+        objectives: [
+          'Verify Ohm’s law experimentally and read resistance from a V–I plot.',
+          'Trace light rays through a rectangular glass slab and triangular prism accurately.',
+          'Avoid zero-error, least-count, and parallax errors in lab practicals.',
+        ],
+        whyItMatters: 'Locks in full marks on practical-based MCQs and competency questions.',
+        status: 'up_next',
+      },
     ],
   };
 
@@ -1390,10 +1815,14 @@ export function createSampleStudentProfile(): StudentProfile {
             },
           ],
           shortNotes: [
-            '1789 French Revolution introduced la patrie, le citoyen, tricolor flag, and metric uniformity.',
-            '1815 Treaty of Vienna (Metternich) tried to restore conservative monarchies.',
-            '1834 Zollverein customs union removed internal tariffs across 39 German states.',
-            '1861 Victor Emmanuel II proclaimed king of united Italy; 1871 Kaiser William I of united Germany.',
+            '1789 French Revolution introduced la patrie (fatherland), le citoyen (citizen), and metric uniformity.',
+            '1804 Napoleonic Civil Code abolished birth privileges and established equality before the law.',
+            '1815 Treaty of Vienna (hosted by Duke Metternich) restored conservative monarchies across Europe.',
+            '1834 Zollverein customs union removed internal tariffs and cut German currencies from 30+ to 2.',
+            '1848 Frankfurt Parliament failed when Prussia’s king refused an elected crown.',
+            'Italy unified in 1861 under Victor Emmanuel II via Cavour’s diplomacy and Garibaldi’s Red Shirts.',
+            'Germany unified in 1871 under Kaiser William I via Bismarck’s three wars ("Blood and Iron").',
+            'Balkan nationalist rivalry (the "powder keg of Europe") directly triggered World War I alliances.',
           ],
           studyShortcuts: [
             {
@@ -1496,6 +1925,182 @@ export function createSampleStudentProfile(): StudentProfile {
           'Connects media technology directly to democratic movements and modern information literacy.',
         status: 'up_next',
       },
+      {
+        id: 'his-4',
+        order: 4,
+        stage: 'Foundations',
+        title: 'Nationalism in India: Satyagraha & Mass Movements',
+        subtitle: 'Non-Cooperation (1920), Civil Disobedience (1930), Salt March & collective belonging',
+        estimatedMinutes: 30,
+        concepts: ['Champaran, Kheda & Ahmedabad', 'Rowlatt Act & Jallianwala Bagh', 'Dandi Salt March & Poona Pact'],
+        objectives: [
+          'Trace how Gandhi transformed nationalism into a mass movement across peasants, workers, and students.',
+          'Compare the causes, participation, and limits of Non-Cooperation and Civil Disobedience.',
+          'Identify key Indian National Congress sessions and Satyagraha sites on maps.',
+        ],
+        whyItMatters: 'The highest-weightage history chapter on Indian board exams, including map work.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-5',
+        order: 5,
+        stage: 'Core Mechanics',
+        title: 'The Making of a Global World: Silk Routes to Bretton Woods',
+        subtitle: 'Pre-modern trade, Columbian exchange, Great Depression & post-war institutions',
+        estimatedMinutes: 25,
+        concepts: ['Silk Routes & Food Travels', '1929 Great Depression', 'IMF, World Bank & G-77'],
+        objectives: [
+          'Explain how Silk Routes linked trade, culture, and crops across Asia, Europe, and Africa.',
+          'Analyze the economic shock of the 1929 Great Depression on colonial agriculture.',
+          'Trace the rise of the Bretton Woods institutions and post-colonial NIEO demands.',
+        ],
+        whyItMatters: 'Connects historical trade networks directly to modern globalization.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-6',
+        order: 6,
+        stage: 'Foundations',
+        title: 'The French Revolution & Birth of Modern Rights',
+        subtitle: 'Three Estates, Storming of the Bastille (1789), Declaration of Rights & Reign of Terror',
+        estimatedMinutes: 25,
+        concepts: ['Three Estates Inequality', 'Declaration of Rights of Man', 'Jacobin Republic & Directory'],
+        objectives: [
+          'Explain the fiscal, subsistence, and social crises that triggered the 1789 revolution.',
+          'Evaluate how Enlightenment thinkers (Rousseau, Montesquieu) shaped constitutional ideas.',
+          'Trace the shift from constitutional monarchy to republic and Napoleonic rule.',
+        ],
+        whyItMatters: 'Establishes the vocabulary of liberty, equality, and citizenship used worldwide.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-7',
+        order: 7,
+        stage: 'Core Mechanics',
+        title: 'Socialism in Europe & the Russian Revolution (1917)',
+        subtitle: 'Liberals, radicals, Bloody Sunday (1905), February & October Revolutions',
+        estimatedMinutes: 25,
+        concepts: ['February vs October 1917', 'Lenin’s April Theses', 'Five-Year Plans & Collectivization'],
+        objectives: [
+          'Distinguish liberal, radical, and conservative political traditions in 19th-century Europe.',
+          'Compare the February and October 1917 revolutions and Bolshevik reforms.',
+          'Assess the global impact of the USSR’s planned economy and collectivization.',
+        ],
+        whyItMatters: 'Explains 20th-century ideological competition and Cold War geopolitics.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-8',
+        order: 8,
+        stage: 'Core Mechanics',
+        title: 'Nazism, Weimar Crisis & World War II',
+        subtitle: 'Treaty of Versailles, hyperinflation, totalitarian propaganda, and the Holocaust',
+        estimatedMinutes: 30,
+        concepts: ['Weimar Republic Vulnerabilities', 'Enabling Act (1933)', 'Racial Ideology & Human Rights'],
+        objectives: [
+          'Trace how economic collapse and Treaty of Versailles resentment weakened Weimar democracy.',
+          'Analyze how propaganda, youth control, and censorship dismantled constitutional freedoms.',
+          'Examine the global lessons of the Holocaust and the founding of the United Nations.',
+        ],
+        whyItMatters: 'Critical case study in protecting democratic institutions and human rights.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-9',
+        order: 9,
+        stage: 'Applied Practice',
+        title: 'Colonialism, Agrarian Shifts & Forest Societies',
+        subtitle: 'Commercial forestry, plantation economies, and indigenous resistance movements',
+        estimatedMinutes: 20,
+        concepts: ['Scientific Forestry Acts', 'Commercial Cash Crops', 'Bastar & Santhal Rebellions'],
+        objectives: [
+          'Explain how railway sleepers and shipbuilding transformed colonial forest laws.',
+          'Analyze how tribal and pastoral communities resisted displacement and taxation.',
+          'Connect historical land policies to modern ecological conservation.',
+        ],
+        whyItMatters: 'Links economic imperialism to environmental history and community rights.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-10',
+        order: 10,
+        stage: 'Applied Practice',
+        title: 'Work, Urbanization & Modern Industrial Cities',
+        subtitle: 'London and Bombay tenements, public transit, sanitation, and civic planning',
+        estimatedMinutes: 20,
+        concepts: ['Industrial Migration', 'Housing & Public Health', 'Urban Leisure & Cinema'],
+        objectives: [
+          'Compare rapid industrial urbanization in 19th-century London and colonial Bombay.',
+          'Trace how overcrowding spurred underground railways, sanitation acts, and green belts.',
+          'Analyze changing roles of women and youth in modern city life.',
+        ],
+        whyItMatters: 'Provides concrete social-history evidence for long-form comparative essays.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-11',
+        order: 11,
+        stage: 'Applied Practice',
+        title: 'Decolonization in Asia & Africa (1945–1975)',
+        subtitle: 'Post-WWII independence movements, Bandung Conference & Non-Aligned Movement',
+        estimatedMinutes: 25,
+        concepts: ['End of European Empires', 'Bandung Conference (1955)', 'Non-Aligned Movement (NAM)'],
+        objectives: [
+          'Compare peaceful and armed paths to independence across Asia and Africa.',
+          'Explain the principles of Afro-Asian solidarity and non-alignment during the Cold War.',
+          'Evaluate nation-building challenges faced by newly independent states.',
+        ],
+        whyItMatters: 'Explains the formation of the modern postcolonial international order.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-12',
+        order: 12,
+        stage: 'Applied Practice',
+        title: 'The Cold War Era & Bipolar Geopolitics',
+        subtitle: 'NATO vs Warsaw Pact, Cuban Missile Crisis, space race & 1991 dissolution',
+        estimatedMinutes: 25,
+        concepts: ['Containment & Alliances', 'Proxy Conflicts & Détente', 'Fall of Berlin Wall (1989)'],
+        objectives: [
+          'Trace the origins of US–Soviet rivalry after 1945 across Europe and Asia.',
+          'Analyze nuclear deterrence, détente treaties, and the 1989–1991 transition.',
+          'Assess how the Non-Aligned Movement mediated superpower tensions.',
+        ],
+        whyItMatters: 'Clarifies the security alliances and diplomacy shaping contemporary world affairs.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-13',
+        order: 13,
+        stage: 'Synthesis & Mastery',
+        title: 'Constitutional Democracies & Civil Rights Movements',
+        subtitle: 'Universal suffrage, anti-apartheid struggle, and expansion of human rights',
+        estimatedMinutes: 25,
+        concepts: ['Universal Adult Franchise', 'Civil Rights & Anti-Apartheid', 'Constitutional Safeguards'],
+        objectives: [
+          'Compare 20th-century struggles for voting rights, racial equality, and gender justice.',
+          'Analyze the role of non-violent civic organizing and independent judiciaries.',
+          'Connect constitutional charters to everyday citizen accountability.',
+        ],
+        whyItMatters: 'Synthesizes modern political history into clear civic reasoning.',
+        status: 'up_next',
+      },
+      {
+        id: 'his-14',
+        order: 14,
+        stage: 'Synthesis & Mastery',
+        title: 'Historical Map Work, Chronology & Source Analysis',
+        subtitle: 'High-scoring board map identification, timeline anchoring, and primary-source DBQs',
+        estimatedMinutes: 25,
+        concepts: ['Congress Session Map Sites', 'Cause-Effect Chronology', 'Primary Source Evaluation'],
+        objectives: [
+          'Locate all mandatory board history map sites with 100% precision.',
+          'Structure 3-mark and 5-mark answers with crisp dated headings and bullet points.',
+          'Extract bias, audience, and historical context from cartoon and text sources.',
+        ],
+        whyItMatters: 'Turns historical knowledge into top exam presentation and guaranteed map marks.',
+        status: 'up_next',
+      },
     ],
   };
 
@@ -1512,6 +2117,12 @@ export function createSampleStudentProfile(): StudentProfile {
     dailyMinutes: 45,
     timetable: generateStudyTimetable(subjects, 45),
     completedDates: [shiftDateKey(todayKey, -2), shiftDateKey(todayKey, -1)],
+    dailyStudyLog: {
+      [shiftDateKey(todayKey, -4)]: 30,
+      [shiftDateKey(todayKey, -2)]: 50,
+      [shiftDateKey(todayKey, -1)]: 45,
+      [todayKey]: 25,
+    },
     paths: {
       Mathematics: mathPath,
       Physics: physicsPath,

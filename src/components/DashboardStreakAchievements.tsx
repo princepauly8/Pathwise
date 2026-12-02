@@ -11,17 +11,22 @@ import {
   Lock,
   Sparkles,
   Target,
+  Trophy,
 } from 'lucide-react';
 import type { StudentProfile } from '../types/study';
 import {
   computeDetailedStreak,
+  computeStudyGameStats,
+  evaluateLessonBadges,
   evaluateStudentAchievements,
   type BadgeCategory,
   type BadgeIconKey,
   type BadgeTier,
   type CelebrationPayload,
   type EvaluatedAchievementBadge,
+  type LessonBadge,
 } from '../utils/achievements';
+import { formatChapterNumber } from '../utils/learningPath';
 
 interface DashboardStreakAchievementsProps {
   profile: StudentProfile;
@@ -29,7 +34,7 @@ interface DashboardStreakAchievementsProps {
   onTriggerCelebration: (payload: CelebrationPayload) => void;
 }
 
-type CategoryFilter = 'all' | BadgeCategory;
+type CategoryFilter = 'all' | 'lessons' | BadgeCategory;
 
 function BadgeMedallion({
   iconKey,
@@ -125,6 +130,8 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
   );
 
   const badges = useMemo(() => evaluateStudentAchievements(profile), [profile]);
+  const lessonBadges = useMemo(() => evaluateLessonBadges(profile), [profile]);
+  const gameStats = useMemo(() => computeStudyGameStats(profile), [profile]);
 
   const unlockedCount = useMemo(
     () => badges.filter((b) => b.unlocked).length,
@@ -133,7 +140,7 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
 
   const filteredBadges = useMemo(
     () =>
-      categoryFilter === 'all'
+      categoryFilter === 'all' || categoryFilter === 'lessons'
         ? badges
         : badges.filter((b) => b.category === categoryFilter),
     [badges, categoryFilter]
@@ -148,6 +155,18 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
       title: `${badge.title} — Unlocked`,
       subtitle: badge.description,
       kind: 'badge_unlocked',
+      tier: badge.tier,
+    });
+  };
+
+  const handleCelebrateLessonBadge = (badge: LessonBadge) => {
+    onTriggerCelebration({
+      id: `replay-lesson-${badge.id}-${Date.now()}`,
+      title: `Lesson Badge · ${badge.moduleTitle}`,
+      subtitle: `${badge.subject} Chapter ${formatChapterNumber(badge.chapterNumber)} mastered (+${badge.xpEarned} XP${
+        typeof badge.bestQuizScore === 'number' ? ` · Best quiz ${badge.bestQuizScore}%` : ''
+      })`,
+      kind: 'lesson_badge',
       tier: badge.tier,
     });
   };
@@ -176,10 +195,60 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
   return (
     <section
       id="streak-achievements"
-      aria-label="Study streak counter and achievement badges"
+      aria-label="Study XP level, streak counter, and achievement badges"
       data-testid="dashboard-streak-achievements"
-      className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+      className="space-y-5"
     >
+      {/* Game-like Studying XP & Scholar Level Bar */}
+      <div
+        data-testid="study-game-xp-bar"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+      >
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-[#0284C7] dark:text-sky-400 flex items-center justify-center shrink-0">
+            <Trophy className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Game-Like Study Rank <span aria-hidden="true">·</span>{' '}
+              <span className="font-mono tabular-nums text-[#0284C7] dark:text-sky-400 font-semibold">
+                Level {gameStats.level}
+              </span>{' '}
+              <span aria-hidden="true">·</span>{' '}
+              <span className="font-mono tabular-nums">
+                {gameStats.lessonBadgesEarned}/{gameStats.totalLessons} Lesson Badges
+              </span>
+            </p>
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#0F172A] dark:text-slate-100 truncate">
+              {gameStats.rankTitle}
+            </h2>
+          </div>
+        </div>
+
+        <div className="w-full md:w-80 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-mono font-semibold tabular-nums text-[#0F172A] dark:text-slate-100">
+              {gameStats.totalXp} XP
+            </span>
+            <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {gameStats.xpIntoLevel} / {gameStats.xpForNextLevel} XP to Level {gameStats.level + 1}
+            </span>
+          </div>
+          <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#0284C7] dark:bg-sky-400 transition-transform duration-200 origin-left"
+              style={{
+                transform: `scaleX(${Math.max(0.03, gameStats.levelProgressPercent / 100)})`,
+              }}
+            />
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            +100 XP &amp; a Lesson Badge for every completed chapter · +25 XP per study day
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
       {/* Left Zone: Visual Streak Counter & Daily Goal Tracker */}
       <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-6">
         <div className="space-y-5">
@@ -402,20 +471,24 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
         </div>
       </div>
 
-      {/* Right Zone: Achievement Badges Gallery */}
+      {/* Right Zone: Achievement & Lesson Badges Gallery */}
       <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5">
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div className="space-y-1">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Milestones & Honors <span aria-hidden="true">·</span>{' '}
+                Milestones &amp; Lesson Honors <span aria-hidden="true">·</span>{' '}
                 <span className="font-mono tabular-nums text-[#0F172A] dark:text-slate-100 font-semibold">
                   {unlockedCount} / {badges.length}
                 </span>{' '}
-                unlocked
+                milestones <span aria-hidden="true">·</span>{' '}
+                <span className="font-mono tabular-nums text-[#059669] dark:text-emerald-400 font-semibold">
+                  {lessonBadges.length}
+                </span>{' '}
+                lesson {lessonBadges.length === 1 ? 'badge' : 'badges'}
               </p>
               <h2 className="font-display text-xl font-semibold text-[#0F172A] dark:text-slate-100">
-                Achievement Badges
+                Achievement &amp; Lesson Badges
               </h2>
             </div>
 
@@ -427,6 +500,7 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
               {(
                 [
                   { id: 'all', label: 'All' },
+                  { id: 'lessons', label: `Lesson Badges (${lessonBadges.length})` },
                   { id: 'consistency', label: 'Streaks' },
                   { id: 'mastery', label: 'Mastery' },
                   { id: 'excellence', label: 'Excellence' },
@@ -435,6 +509,7 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`badges-tab-${tab.id}`}
                   onClick={() => setCategoryFilter(tab.id)}
                   aria-pressed={categoryFilter === tab.id}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -449,86 +524,137 @@ export const DashboardStreakAchievements: React.FC<DashboardStreakAchievementsPr
             </div>
           </div>
 
-          <div
-            data-testid="achievement-badges-grid"
-            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
-          >
-            {filteredBadges.map((badge) => (
-              <button
-                key={badge.id}
-                type="button"
-                data-testid={`badge-card-${badge.id}`}
-                data-unlocked={badge.unlocked ? 'true' : 'false'}
-                onClick={() => handleCelebrateBadge(badge)}
-                disabled={!badge.unlocked}
-                title={
-                  badge.unlocked
-                    ? `${badge.title} unlocked — click to celebrate`
-                    : `${badge.title} — ${badge.progressLabel}`
-                }
-                className={`text-left rounded-xl border p-3.5 transition-colors flex items-start gap-3.5 ${
-                  badge.unlocked
-                    ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-[#0284C7] dark:hover:border-sky-400 cursor-pointer'
-                    : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-800 cursor-default'
-                }`}
+          {categoryFilter === 'lessons' ? (
+            lessonBadges.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-6 text-center space-y-1.5">
+                <Award className="w-6 h-6 text-slate-400 dark:text-slate-500 mx-auto" aria-hidden="true" />
+                <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+                  No Lesson Badges earned yet
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                  Mark any chapter as Mastered or score 70%+ on a chapter quiz to earn its unique
+                  Lesson Completion Badge and +100 XP.
+                </p>
+              </div>
+            ) : (
+              <div
+                data-testid="lesson-badges-grid"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[340px] overflow-y-auto pr-1"
               >
-                <BadgeMedallion
-                  iconKey={badge.iconKey}
-                  tier={badge.tier}
-                  unlocked={badge.unlocked}
-                />
+                {lessonBadges.map((lb) => (
+                  <button
+                    key={lb.id}
+                    type="button"
+                    data-testid={`lesson-badge-${lb.moduleId}`}
+                    onClick={() => handleCelebrateLessonBadge(lb)}
+                    title={`Click to celebrate ${lb.moduleTitle} Lesson Badge`}
+                    className="text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#0284C7] dark:hover:border-sky-400 p-3.5 transition-colors flex items-start gap-3 cursor-pointer"
+                  >
+                    <BadgeMedallion iconKey="award" tier={lb.tier} unlocked />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-semibold text-[#0284C7] dark:text-sky-400 tabular-nums">
+                          Ch {formatChapterNumber(lb.chapterNumber)} · {lb.subject}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-[#059669] dark:text-emerald-400 tabular-nums shrink-0">
+                          +{lb.xpEarned} XP
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100 leading-snug truncate">
+                        {lb.moduleTitle}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {tierLabel(lb.tier)} lesson badge
+                        {typeof lb.bestQuizScore === 'number' ? ` · Best quiz ${lb.bestQuizScore}%` : ''} · Click to celebrate
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
+            <div
+              data-testid="achievement-badges-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              {filteredBadges.map((badge) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  data-testid={`badge-card-${badge.id}`}
+                  data-unlocked={badge.unlocked ? 'true' : 'false'}
+                  onClick={() => handleCelebrateBadge(badge)}
+                  disabled={!badge.unlocked}
+                  title={
+                    badge.unlocked
+                      ? `${badge.title} unlocked — click to celebrate`
+                      : `${badge.title} — ${badge.progressLabel}`
+                  }
+                  className={`text-left rounded-xl border p-3.5 transition-colors flex items-start gap-3.5 ${
+                    badge.unlocked
+                      ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-[#0284C7] dark:hover:border-sky-400 cursor-pointer'
+                      : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-800 cursor-default'
+                  }`}
+                >
+                  <BadgeMedallion
+                    iconKey={badge.iconKey}
+                    tier={badge.tier}
+                    unlocked={badge.unlocked}
+                  />
 
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3
-                      className={`text-sm font-semibold leading-snug truncate ${
-                        badge.unlocked ? 'text-[#0F172A] dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {badge.title}
-                    </h3>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className={`text-sm font-semibold leading-snug truncate ${
+                          badge.unlocked ? 'text-[#0F172A] dark:text-slate-100' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {badge.title}
+                      </h3>
+                      {badge.unlocked ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#059669] dark:text-emerald-400 whitespace-nowrap shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Unlocked
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                          {badge.progressLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {badge.description}
+                    </p>
+
                     {badge.unlocked ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#059669] dark:text-emerald-400 whitespace-nowrap shrink-0">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        Unlocked
-                      </span>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                        {tierLabel(badge.tier)} tier <span aria-hidden="true">·</span> Click to celebrate
+                      </p>
                     ) : (
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-                        {badge.progressLabel}
-                      </span>
+                      <div className="pt-1.5">
+                        <div className="h-1.5 w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-slate-500 dark:bg-slate-400 transition-transform duration-200 origin-left"
+                            style={{
+                              transform: `scaleX(${Math.max(0.03, badge.progressPercent / 100)})`,
+                            }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
-
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {badge.description}
-                  </p>
-
-                  {badge.unlocked ? (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
-                      {tierLabel(badge.tier)} tier <span aria-hidden="true">·</span> Click to celebrate
-                    </p>
-                  ) : (
-                    <div className="pt-1.5">
-                      <div className="h-1.5 w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-slate-500 dark:bg-slate-400 transition-transform duration-200 origin-left"
-                          style={{
-                            transform: `scaleX(${Math.max(0.03, badge.progressPercent / 100)})`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3">
-          Earn badges automatically by hitting consecutive daily study goals, mastering syllabus
-          modules, and scoring 90%+ on checkpoints.
+          Earn a dedicated Lesson Badge (+100 XP) for every chapter you complete, plus milestone
+          badges for daily streaks and 90%+ quiz checkpoints.
         </p>
+      </div>
       </div>
     </section>
   );

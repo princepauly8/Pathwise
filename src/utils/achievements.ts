@@ -97,8 +97,119 @@ export interface CelebrationPayload {
   id: string;
   title: string;
   subtitle: string;
-  kind: 'streak_milestone' | 'badge_unlocked' | 'daily_goal';
+  kind: 'streak_milestone' | 'badge_unlocked' | 'lesson_badge' | 'daily_goal';
   tier: BadgeTier;
+}
+
+export interface LessonBadge {
+  id: string;
+  subject: string;
+  moduleId: string;
+  chapterNumber: number;
+  moduleTitle: string;
+  stage: string;
+  xpEarned: number;
+  bestQuizScore?: number;
+  tier: BadgeTier;
+}
+
+export interface StudyGameStats {
+  totalXp: number;
+  level: number;
+  rankTitle: string;
+  xpIntoLevel: number;
+  xpForNextLevel: number;
+  levelProgressPercent: number;
+  lessonBadgesEarned: number;
+  totalLessons: number;
+}
+
+const RANK_TITLES = [
+  'Novice Explorer',
+  'Curious Learner',
+  'Focused Scholar',
+  'Concept Builder',
+  'Syllabus Strategist',
+  'Honors Contender',
+  'Board Champion',
+  'Master Tactician',
+  'Academic Virtuoso',
+  'Grandmaster Scholar',
+] as const;
+
+export function evaluateLessonBadges(profile: StudentProfile): LessonBadge[] {
+  const earned: LessonBadge[] = [];
+  for (const subject of profile.subjects) {
+    const path = profile.paths[subject];
+    if (!path) continue;
+    for (const mod of path.modules) {
+      if (mod.status !== 'mastered') continue;
+      const score = typeof mod.bestQuizScore === 'number' ? mod.bestQuizScore : undefined;
+      const tier: BadgeTier =
+        score !== undefined && score >= 90
+          ? 'gold'
+          : score !== undefined && score >= 70
+            ? 'silver'
+            : 'bronze';
+      earned.push({
+        id: `lesson-badge-${subject}-${mod.id}`,
+        subject,
+        moduleId: mod.id,
+        chapterNumber: mod.order,
+        moduleTitle: mod.title,
+        stage: mod.stage,
+        xpEarned: 100 + (score ? Math.round(score / 2) : 0),
+        bestQuizScore: score,
+        tier,
+      });
+    }
+  }
+  return earned;
+}
+
+export function computeStudyGameStats(profile: StudentProfile): StudyGameStats {
+  const overall = calculateOverallProgress(profile.subjects, profile.paths);
+  const lessonBadges = evaluateLessonBadges(profile);
+  const streak = calculateStudyStreak(profile.completedDates);
+
+  let quizBonusXp = 0;
+  for (const subject of profile.subjects) {
+    const path = profile.paths[subject];
+    if (!path) continue;
+    for (const mod of path.modules) {
+      if (typeof mod.bestQuizScore === 'number' && mod.bestQuizScore > 0) {
+        quizBonusXp += Math.round(mod.bestQuizScore);
+      }
+    }
+  }
+  for (const yt of profile.youtubeClasses ?? []) {
+    if (typeof yt.bestQuizScore === 'number' && yt.bestQuizScore > 0) {
+      quizBonusXp += Math.round(yt.bestQuizScore / 2);
+    }
+  }
+
+  const timetableXp = (profile.timetable ?? []).filter((slot) => slot.completed).length * 25;
+  const streakXp = Math.max(streak.currentStreak, streak.longestStreak) * 30;
+  const masteryXp = lessonBadges.length * 100;
+
+  const totalXp = masteryXp + quizBonusXp + timetableXp + streakXp;
+  const xpPerLevel = 250;
+  const level = Math.floor(totalXp / xpPerLevel) + 1;
+  const xpIntoLevel = totalXp % xpPerLevel;
+  const xpForNextLevel = xpPerLevel;
+  const levelProgressPercent = Math.min(100, Math.round((xpIntoLevel / xpForNextLevel) * 100));
+  const rankTitle = RANK_TITLES[Math.min(level - 1, RANK_TITLES.length - 1)];
+
+  return {
+    totalXp,
+    level,
+    rankTitle,
+    xpIntoLevel,
+    xpForNextLevel,
+    levelProgressPercent,
+    lessonBadgesEarned: lessonBadges.length,
+    totalLessons: overall.totalModules,
+  };
 }
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -365,10 +476,17 @@ export function detectMilestoneCelebration(params: {
   nextCompletedToday: boolean;
   previousUnlockedBadgeIds: string[];
   nextBadges: EvaluatedAchievementBadge[];
+  previousLessonBadgeIds?: string[];
+  nextLessonBadges?: LessonBadge[];
 }): CelebrationPayload | null {
   const prevSet = new Set(params.previousUnlockedBadgeIds);
   const newlyUnlockedBadges = params.nextBadges.filter(
     (b) => b.unlocked && !prevSet.has(b.id)
+  );
+
+  const prevLessonSet = new Set(params.previousLessonBadgeIds ?? []);
+  const newlyEarnedLessonBadges = (params.nextLessonBadges ?? []).filter(
+    (lb) => !prevLessonSet.has(lb.id)
   );
 
   // 1. Check if a streak milestone (1, 3, 7, 14, 21, 30) was newly crossed
@@ -380,9 +498,11 @@ export function detectMilestoneCelebration(params: {
 
   if (crossedStreakMilestone) {
     const extraBadgeNote =
-      newlyUnlockedBadges.length > 0
-        ? ` Unlocked "${newlyUnlockedBadges[0].title}" badge!`
-        : '';
+      newlyEarnedLessonBadges.length > 0
+        ? ` Earned "${newlyEarnedLessonBadges[0].moduleTitle}" Lesson Badge (+${newlyEarnedLessonBadges[0].xpEarned} XP)!`
+        : newlyUnlockedBadges.length > 0
+          ? ` Unlocked "${newlyUnlockedBadges[0].title}" badge!`
+          : '';
     return {
       id: `streak-${crossedStreakMilestone.days}-${Date.now()}`,
       title: `${crossedStreakMilestone.days}-Day Streak Milestone!`,
@@ -397,7 +517,19 @@ export function detectMilestoneCelebration(params: {
     };
   }
 
-  // 2. Check if any achievement badge was newly unlocked
+  // 2. Check if a per-lesson completion badge was newly earned
+  if (newlyEarnedLessonBadges.length > 0) {
+    const topLesson = newlyEarnedLessonBadges[0];
+    return {
+      id: `lesson-${topLesson.id}-${Date.now()}`,
+      title: `Lesson Badge Earned! (+${topLesson.xpEarned} XP)`,
+      subtitle: `Completed Ch ${String(topLesson.chapterNumber).padStart(2, '0')} · ${topLesson.moduleTitle} (${topLesson.subject})`,
+      kind: 'lesson_badge',
+      tier: topLesson.tier,
+    };
+  }
+
+  // 3. Check if any achievement badge was newly unlocked
   if (newlyUnlockedBadges.length > 0) {
     const top = newlyUnlockedBadges[0];
     const extraCount = newlyUnlockedBadges.length - 1;
@@ -413,7 +545,7 @@ export function detectMilestoneCelebration(params: {
     };
   }
 
-  // 3. Otherwise, if the student just completed today's study goal to extend an active streak
+  // 4. Otherwise, if the student just completed today's study goal to extend an active streak
   if (!params.previousCompletedToday && params.nextCompletedToday && params.nextStreak > 0) {
     return {
       id: `daily-goal-${params.nextStreak}-${Date.now()}`,

@@ -23,9 +23,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         {/* Left Column: Safe Sign Up & Log In Card */}
         <div className="lg:col-span-7 space-y-8">
           <div className="space-y-3">
-            <p className="text-sm font-medium text-[#0284C7] dark:text-sky-400">
-              Verified Student Accounts · Cloud-Synced Learning Paths
-            </p>
+            <div className="inline-flex items-center gap-3">
+              <img
+                src="/assets/aistudio/Pathwise_6bcbd80f.jpeg"
+                alt="Pathwise logo"
+                className="w-10 h-10 rounded-xl object-cover object-center bg-black ring-1 ring-slate-200 dark:ring-slate-700/80 shrink-0"
+              />
+              <p className="text-sm font-medium text-[#0284C7] dark:text-sky-400">
+                Verified Student Accounts · Cloud-Synced Learning Paths
+              </p>
+            </div>
             <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#0F172A] dark:text-slate-100 leading-[1.12]">
               Your AI study companion for every class, board, and subject.
             </h1>

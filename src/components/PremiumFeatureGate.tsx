@@ -16,23 +16,23 @@ const FEATURE_META = {
   combine: {
     title: 'Combine Study is a Premium Feature',
     subtitle:
-      'Study live with classmates using shared focus timers, real-time room chat, and synchronized subject sprints.',
+      'Study live with friends through video & voice calls, shared focus timers, and real-time room chat.',
     icon: Users,
     highlights: [
-      'Create or join private live Combine Study rooms with friends',
+      'Create or join private Combine Study rooms with live video & voice calls',
       'Shared Pomodoro sprint timer, presence board, and room chat',
-      'Also unlocks unlimited Buddy AI 24/7 doubt solving for 7 years',
+      `Also unlocks unlimited Buddy AI doubt solving for ${SUBSCRIPTION_DURATION_YEARS} full years`,
     ],
   },
   tutor: {
     title: 'Buddy AI Tutor is a Premium Feature',
     subtitle:
-      'Ask syllabus-aligned doubts by text, voice, or photo and get step-by-step explanations in 47+ languages.',
+      'Ask quick, clear chapter doubts by text, voice, or photo and get step-by-step explanations tailored to your syllabus.',
     icon: Bot,
     highlights: [
-      'Unlimited step-by-step doubt solving tailored to your class & syllabus',
-      'Upload textbook photos or record voice questions in your native language',
-      'Also unlocks live Combine Study rooms with friends for 7 years',
+      'Simple 1-tap question starters and direct step-by-step doubt solving',
+      'Upload textbook photos or record voice questions anytime',
+      `Also unlocks live Combine Study video & voice rooms with friends for ${SUBSCRIPTION_DURATION_YEARS} years`,
     ],
   },
 } as const;
@@ -82,7 +82,7 @@ export const PremiumFeatureGate: React.FC<PremiumFeatureGateProps> = ({
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/50 p-5 space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Included with the {SUBSCRIPTION_DURATION_YEARS}-Year Scholar Pass
+                Included with the {SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass
               </p>
               <span className="font-mono text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                 ₹{SUBSCRIPTION_PRICE_INR} one-time · {SUBSCRIPTION_DURATION_YEARS} years

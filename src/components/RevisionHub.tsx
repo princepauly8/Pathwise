@@ -183,7 +183,7 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
       const pack = await generateCrashRevisionApi({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: selectedSubject,
         timeBudgetMinutes: timeBudget,
         topics: selectedTopicTitles.length > 0 ? selectedTopicTitles : undefined,
@@ -353,8 +353,7 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             <span className="text-[#0284C7] dark:text-sky-400">{profile.syllabus}</span>{' '}
-            <span aria-hidden="true">·</span> {profile.classLevel}{' '}
-            <span aria-hidden="true">·</span> {profile.language || 'English'}
+            <span aria-hidden="true">·</span> {profile.classLevel}
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
             Exam Crash Revision & 1-4-7 Study Method
@@ -598,8 +597,7 @@ export const RevisionHub: React.FC<RevisionHubProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-[#0284C7] dark:text-sky-400">
-                        {currentPack.subject} · {currentPack.timeBudgetMinutes}-Min Crash Pack ·{' '}
-                        {currentPack.language}
+                        {currentPack.subject} · {currentPack.timeBudgetMinutes}-Min Crash Pack
                       </p>
                       <h2 className="font-display text-2xl font-semibold text-[#0F172A] dark:text-slate-100">
                         {currentPack.title}

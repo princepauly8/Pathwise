@@ -3,8 +3,11 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Film,
+  HelpCircle,
   Loader2,
   Play,
   Plus,
@@ -189,11 +192,15 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
   const [isAppendingMore, setIsAppendingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Interactive quiz state
+  // Interactive quiz & important questions state
+  const [deskTab, setDeskTab] = useState<'quiz' | 'important'>('quiz');
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [submitted, setSubmitted] = useState(false);
   const [quizMode, setQuizMode] = useState<'all' | 'focus'>('all');
+  const [quizPage, setQuizPage] = useState<number | 'all'>(0);
   const [focusIndex, setFocusIndex] = useState(0);
+  const [revealedImportantAnswers, setRevealedImportantAnswers] = useState<Record<string, boolean>>({});
+  const [isRefreshingImportant, setIsRefreshingImportant] = useState(false);
 
   // Manual "Add Question" form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -307,25 +314,26 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
     setActiveClassId(cls.id);
     setAnswers({});
     setSubmitted(false);
+    setQuizPage(0);
     setFocusIndex(0);
+    setRevealedImportantAnswers({});
     setShowAddForm(false);
     setError(null);
   };
 
-  // Play a YouTube class directly & generate interactive quiz questions from it
+  // Play a YouTube class directly & generate interactive English quiz + important questions from it
   const handleSelectYouTubeVideo = async (video: YouTubeSearchVideo) => {
     setError(null);
     setAnswers({});
     setSubmitted(false);
+    setQuizPage(0);
     setFocusIndex(0);
+    setRevealedImportantAnswers({});
     setShowAddForm(false);
 
-    // If this exact video is already saved in the same language, open it immediately!
+    // If this exact video is already saved with questions, open it immediately!
     const existing = savedClasses.find(
-      (c) =>
-        c.videoId === video.videoId &&
-        c.language.toLowerCase() === activeLanguage.toLowerCase() &&
-        c.questions.length > 0
+      (c) => c.videoId === video.videoId && c.questions.length > 0
     );
     if (existing) {
       selectSavedClass(existing);
@@ -358,7 +366,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
         subject: selectedSubject,
-        language: activeLanguage,
+        language: 'English',
         notes: video.snippet,
         count: questionCount,
       });
@@ -376,6 +384,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
         summary: generated.summary,
         keyTakeaways: generated.keyTakeaways,
         questions: generated.questions,
+        importantQuestions: generated.importantQuestions ?? [],
         createdAt: now,
         updatedAt: now,
       };
@@ -461,7 +470,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
         subject: selectedSubject,
-        language: activeLanguage,
+        language: 'English',
         count: questionCount,
         ...mediaPayload,
       });
@@ -480,6 +489,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
         summary: generated.summary,
         keyTakeaways: generated.keyTakeaways,
         questions: generated.questions,
+        importantQuestions: generated.importantQuestions ?? [],
         createdAt: now,
         updatedAt: now,
       };
@@ -501,14 +511,15 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
 
   const handleGenerateMoreQuestions = async () => {
     if (!activeClass || isAppendingMore) return;
-    if (activeClass.questions.length >= 28) {
-      setError('This class has reached the maximum of 30 quiz questions.');
+    if (activeClass.questions.length >= 50) {
+      setError('This class has reached the maximum of 50 quiz questions.');
       return;
     }
 
     setError(null);
     setIsAppendingMore(true);
     try {
+      const remainingRoom = Math.max(1, Math.min(5, 50 - activeClass.questions.length));
       const result =
         activeClass.sourceType === 'upload' && uploadedMediaCacheRef.current[activeClass.id]
           ? await generateUploadedVideoQuizApi({
@@ -516,8 +527,8 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
               classLevel: profile.classLevel,
               syllabus: profile.syllabus,
               subject: activeClass.subject,
-              language: activeLanguage,
-              count: 3,
+              language: 'English',
+              count: remainingRoom,
               existingQuestions: activeClass.questions.map((q) => q.question),
               ...uploadedMediaCacheRef.current[activeClass.id],
             })
@@ -529,15 +540,18 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
               classLevel: profile.classLevel,
               syllabus: profile.syllabus,
               subject: activeClass.subject,
-              language: activeLanguage,
-              count: 3,
+              language: 'English',
+              count: remainingRoom,
               existingQuestions: activeClass.questions.map((q) => q.question),
             });
 
       const updated: YouTubeClassItem = {
         ...activeClass,
-        language: activeLanguage,
-        questions: [...activeClass.questions, ...result.questions].slice(0, 30),
+        questions: [...activeClass.questions, ...result.questions].slice(0, 50),
+        importantQuestions:
+          activeClass.importantQuestions && activeClass.importantQuestions.length > 0
+            ? activeClass.importantQuestions
+            : result.importantQuestions ?? [],
         updatedAt: new Date().toISOString(),
       };
       persistClassUpdate(updated);
@@ -549,10 +563,10 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
     }
   };
 
-  const handleRegenerateInSelectedLanguage = async () => {
-    if (!activeClass || isGeneratingQuiz) return;
+  const handleRefreshImportantQuestions = async () => {
+    if (!activeClass || isRefreshingImportant) return;
     setError(null);
-    setIsGeneratingQuiz(true);
+    setIsRefreshingImportant(true);
     try {
       const result =
         activeClass.sourceType === 'upload' && uploadedMediaCacheRef.current[activeClass.id]
@@ -561,8 +575,8 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
               classLevel: profile.classLevel,
               syllabus: profile.syllabus,
               subject: activeClass.subject,
-              language: activeLanguage,
-              count: Math.max(4, Math.min(6, activeClass.questions.length || 5)),
+              language: 'English',
+              count: 5,
               ...uploadedMediaCacheRef.current[activeClass.id],
             })
           : await generateYouTubeQuizApi({
@@ -573,29 +587,23 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
               classLevel: profile.classLevel,
               syllabus: profile.syllabus,
               subject: activeClass.subject,
-              language: activeLanguage,
-              count: Math.max(4, Math.min(6, activeClass.questions.length || 5)),
+              language: 'English',
+              count: 5,
             });
 
-      const studentAdded = activeClass.questions.filter((q) => q.addedBy === 'student');
       const updated: YouTubeClassItem = {
         ...activeClass,
-        language: activeLanguage,
-        summary: result.summary,
-        keyTakeaways: result.keyTakeaways,
-        questions: [...result.questions, ...studentAdded].slice(0, 30),
+        importantQuestions: result.importantQuestions ?? [],
         updatedAt: new Date().toISOString(),
       };
       persistClassUpdate(updated);
-      setAnswers({});
-      setSubmitted(false);
-      setFocusIndex(0);
+      setRevealedImportantAnswers({});
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to regenerate quiz in the selected language.'
+        err instanceof Error ? err.message : 'Unable to generate important questions for this class.'
       );
     } finally {
-      setIsGeneratingQuiz(false);
+      setIsRefreshingImportant(false);
     }
   };
 
@@ -615,8 +623,8 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
       setAddFormError('Please fill in all 4 answer choices (A, B, C, and D).');
       return;
     }
-    if (activeClass.questions.length >= 30) {
-      setAddFormError('Maximum of 30 questions per class reached.');
+    if (activeClass.questions.length >= 50) {
+      setAddFormError('Maximum of 50 questions per class reached.');
       return;
     }
 
@@ -727,19 +735,21 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
             YouTube Classes & Video Quiz
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-            Watch class videos directly inside the app — or upload your own class video — generate
-            interactive quiz questions from the video in Malayalam or any language, and add your own
-            questions right into the quiz.
+            Watch syllabus YouTube classes in Malayalam, Hindi, English, or any language — and get
+            English quizzes plus high-weightage important exam questions from every class.
           </p>
         </div>
 
-        <div className="w-full md:w-72 shrink-0">
+        <div className="w-full md:w-72 shrink-0 space-y-1">
           <LanguageSelect
             id="yt-studio-language"
             value={activeLanguage}
             onChange={onChangeLanguage}
-            label="Class & Quiz Language"
+            label="YouTube Class Video Language"
           />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Filters YouTube class videos only · Quiz &amp; Important Questions stay in English
+          </p>
         </div>
       </div>
 
@@ -764,7 +774,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                     src={`https://www.youtube-nocookie.com/embed/${displayPlayer.videoId}?rel=0`}
                     title={displayPlayer.title}
                     className="w-full h-full border-0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
                 )}
@@ -811,28 +821,6 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                     </div>
                   )}
                 </div>
-
-                {!loadingPreview && activeClass && activeClass.language !== activeLanguage && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/80 px-3.5 py-2.5">
-                    <span className="text-xs text-sky-900 dark:text-sky-200">
-                      This quiz is in <strong>{activeClass.language}</strong>. Your selected
-                      language is <strong>{getLanguageDisplayLabel(activeLanguage)}</strong>.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleRegenerateInSelectedLanguage}
-                      disabled={isGeneratingQuiz}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 rounded-md cursor-pointer whitespace-nowrap self-start sm:self-auto"
-                    >
-                      {isGeneratingQuiz ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      Translate Quiz to {activeLanguage}
-                    </button>
-                  </div>
-                )}
               </div>
             </section>
 
@@ -873,15 +861,151 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                 <div className="py-14 px-4 text-center space-y-3">
                   <Loader2 className="w-8 h-8 animate-spin text-[#0284C7] dark:text-sky-400 mx-auto" aria-hidden="true" />
                   <h3 className="font-display text-lg font-semibold text-[#0F172A] dark:text-slate-100">
-                    Creating Class Quiz in {getLanguageDisplayLabel(activeLanguage)}...
+                    Creating Class Quiz &amp; Important Questions...
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
-                    You can start watching the video right now while Pathwise prepares your summary
-                    and quiz questions from the class.
+                    Start watching the video right now while Pathwise prepares your English quiz
+                    and high-weightage important exam questions from this class.
                   </p>
                 </div>
               ) : activeClass ? (
                 <>
+                  {/* Right-Desk Mode Tabs: Class Quiz vs Important Questions */}
+                  <div
+                    role="tablist"
+                    aria-label="YouTube class study tools"
+                    className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg gap-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="yt-tab-quiz"
+                      aria-selected={deskTab === 'quiz'}
+                      onClick={() => setDeskTab('quiz')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        deskTab === 'quiz'
+                          ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                      }`}
+                    >
+                      Class Quiz ({totalQuestions})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="yt-tab-important"
+                      aria-selected={deskTab === 'important'}
+                      onClick={() => setDeskTab('important')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        deskTab === 'important'
+                          ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                      }`}
+                    >
+                      Important Qs ({activeClass.importantQuestions?.length ?? 0})
+                    </button>
+                  </div>
+
+                  {deskTab === 'important' ? (
+                    <div className="space-y-4" data-testid="yt-important-questions-panel">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                        <div>
+                          <h2 className="font-display text-lg font-semibold text-[#0F172A] dark:text-slate-100">
+                            Important Questions from Class
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            High-weightage 2, 3 &amp; 5-mark board exam questions with model answers
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRefreshImportantQuestions}
+                          disabled={isRefreshingImportant || isGeneratingQuiz}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0284C7] dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800/80 disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isRefreshingImportant ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          {(activeClass.importantQuestions?.length ?? 0) > 0 ? 'Refresh' : 'Generate'}
+                        </button>
+                      </div>
+
+                      {isRefreshingImportant ? (
+                        <div className="py-10 text-center space-y-2">
+                          <Loader2 className="w-6 h-6 animate-spin text-[#0284C7] dark:text-sky-400 mx-auto" aria-hidden="true" />
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            Extracting high-weightage exam questions from this video class...
+                          </p>
+                        </div>
+                      ) : !activeClass.importantQuestions || activeClass.importantQuestions.length === 0 ? (
+                        <div className="py-8 text-center space-y-3">
+                          <HelpCircle className="w-7 h-7 text-slate-400 dark:text-slate-500 mx-auto" aria-hidden="true" />
+                          <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xs mx-auto">
+                            Generate board-style 2, 3, and 5-mark important questions with model answers from this YouTube class.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleRefreshImportantQuestions}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0284C7] hover:bg-[#0369A1] rounded-lg cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                            Generate Important Questions
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {activeClass.importantQuestions.map((iq, idx) => {
+                            const isOpen = Boolean(revealedImportantAnswers[iq.id]);
+                            return (
+                              <article
+                                key={iq.id}
+                                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 overflow-hidden"
+                              >
+                                <div className="p-4 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-mono font-semibold text-[#0284C7] dark:text-sky-400 tabular-nums">
+                                      Q{String(idx + 1).padStart(2, '0')} · {iq.marks} Marks · {iq.topicTag}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setRevealedImportantAnswers((prev) => ({
+                                          ...prev,
+                                          [iq.id]: !isOpen,
+                                        }))
+                                      }
+                                      className="inline-flex items-center gap-1 font-semibold text-[#0284C7] dark:text-sky-400 hover:underline cursor-pointer"
+                                    >
+                                      {isOpen ? 'Hide Answer' : 'Model Answer'}
+                                      {isOpen ? (
+                                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                      ) : (
+                                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  </div>
+                                  <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100 leading-snug">
+                                    {iq.question}
+                                  </h3>
+                                </div>
+                                {isOpen && (
+                                  <div className="border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                                    <strong className="font-semibold text-[#059669] dark:text-emerald-400">
+                                      Model Answer:
+                                    </strong>{' '}
+                                    {iq.modelAnswer}
+                                  </div>
+                                )}
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
                   {/* Quiz Header & Actions */}
                   <div className="flex flex-col gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                     <div className="flex items-center justify-between gap-2">
@@ -893,7 +1017,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                           {activeClass.bestQuizScore !== undefined
                             ? `Best score: ${activeClass.bestQuizScore}% · `
                             : ''}
-                          Language: {getLanguageDisplayLabel(activeClass.language)}
+                          Quiz in English · Video: {getLanguageDisplayLabel(activeClass.language)}
                         </p>
                       </div>
 
@@ -943,7 +1067,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                       <button
                         type="button"
                         onClick={handleGenerateMoreQuestions}
-                        disabled={isAppendingMore || isGeneratingQuiz}
+                        disabled={isAppendingMore || isGeneratingQuiz || totalQuestions >= 50}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0284C7] dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800/80 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                       >
                         {isAppendingMore ? (
@@ -951,7 +1075,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                         ) : (
                           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                         )}
-                        {isAppendingMore ? 'Adding AI Questions...' : '+3 AI Questions'}
+                        {isAppendingMore ? 'Adding AI Questions...' : '+5 AI Questions'}
                       </button>
                     </div>
                   </div>
@@ -967,7 +1091,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                           Add Your Own Question Into This Class Quiz
                         </h3>
                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Type in {activeLanguage} or any language
+                          Up to 50 questions
                         </span>
                       </div>
 
@@ -1134,20 +1258,74 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-5">
-                      {(quizMode === 'focus'
-                        ? [activeClass.questions[Math.min(focusIndex, totalQuestions - 1)]]
-                        : activeClass.questions
-                      ).map((q, idx) => {
-                        const displayNumber = quizMode === 'focus' ? focusIndex + 1 : idx + 1;
-                        const chosen = answers[q.id];
-                        const isCorrect = submitted && chosen === q.correctIndex;
+                    <div className="space-y-4">
+                      {(() => {
+                        const pageSize = 10;
+                        const totalPages = Math.ceil(totalQuestions / pageSize);
+                        const safePage =
+                          quizPage === 'all'
+                            ? 'all'
+                            : Math.min(Math.max(0, quizPage), Math.max(0, totalPages - 1));
+                        const startOffset =
+                          quizMode === 'focus'
+                            ? Math.min(focusIndex, totalQuestions - 1)
+                            : safePage === 'all'
+                              ? 0
+                              : safePage * pageSize;
+                        const visibleList =
+                          quizMode === 'focus'
+                            ? [activeClass.questions[startOffset]]
+                            : safePage === 'all'
+                              ? activeClass.questions
+                              : activeClass.questions.slice(startOffset, startOffset + pageSize);
 
                         return (
-                          <article
-                            key={q.id}
-                            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 p-4 sm:p-5 space-y-3.5"
-                          >
+                          <>
+                            {quizMode === 'all' && totalQuestions > pageSize && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {Array.from({ length: totalPages }, (_, pIdx) => {
+                                  const from = pIdx * pageSize + 1;
+                                  const to = Math.min((pIdx + 1) * pageSize, totalQuestions);
+                                  return (
+                                    <button
+                                      key={pIdx}
+                                      type="button"
+                                      onClick={() => setQuizPage(pIdx)}
+                                      className={`px-2 py-1 text-[11px] font-mono font-semibold rounded-md cursor-pointer tabular-nums ${
+                                        safePage === pIdx
+                                          ? 'bg-[#0284C7] text-white'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {from}–{to}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() => setQuizPage('all')}
+                                  className={`px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                                    safePage === 'all'
+                                      ? 'bg-[#0284C7] text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  All
+                                </button>
+                              </div>
+                            )}
+
+                            {visibleList.map((q, idx) => {
+                              const displayNumber =
+                                quizMode === 'focus' ? focusIndex + 1 : startOffset + idx + 1;
+                              const chosen = answers[q.id];
+                              const isCorrect = submitted && chosen === q.correctIndex;
+
+                              return (
+                                <article
+                                  key={q.id}
+                                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 p-4 sm:p-5 space-y-3.5"
+                                >
                             <div className="flex items-start justify-between gap-3">
                               <div className="space-y-1">
                                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1243,9 +1421,12 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                                 {q.explanation}
                               </div>
                             )}
-                          </article>
+                              </article>
+                              );
+                            })}
+                          </>
                         );
-                      })}
+                      })()}
 
                       {/* Focus Mode Prev/Next Controls */}
                       {quizMode === 'focus' && totalQuestions > 1 && (
@@ -1293,6 +1474,8 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                         </div>
                       )}
                     </div>
+                  )}
+                    </>
                   )}
                 </>
               ) : null}
@@ -1394,9 +1577,10 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
               onChange={(e) => setQuestionCount(Number(e.target.value))}
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-[#0F172A] dark:text-slate-100"
             >
-              <option value={3}>3 Questions</option>
               <option value={5}>5 Questions</option>
-              <option value={8}>8 Questions</option>
+              <option value={10}>10 Questions</option>
+              <option value={20}>20 Questions</option>
+              <option value={50}>50 Questions</option>
             </select>
           </div>
         </div>
@@ -1605,8 +1789,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                   Choose any MP4, WebM, or MOV lecture video. Pathwise plays the video directly and
-                  analyzes its content to create quiz questions in{' '}
-                  <strong>{getLanguageDisplayLabel(activeLanguage)}</strong>.
+                  generates English quiz questions and important exam questions from its content.
                 </p>
               </div>
 

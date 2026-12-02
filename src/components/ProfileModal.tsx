@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, LogIn, LogOut, Monitor, Moon, Plus, ShieldCheck, Sparkles, Sun, UserPlus, X } from 'lucide-react';
+import { Check, GraduationCap, LogIn, LogOut, Monitor, Moon, Plus, ShieldCheck, Sparkles, Sun, UserPlus, X } from 'lucide-react';
 import type { StudentProfile, StudyGoal, StudyPace, ThemePreference } from '../types/study';
 import {
   CLASS_LEVELS,
@@ -17,7 +17,6 @@ import {
   getSubscriptionState,
 } from '../utils/subscription';
 import { STATE_BOARD_PRESETS } from '../utils/syllabusSync';
-import { LanguageSelect } from './LanguageSelect';
 
 interface ProfileModalProps {
   profiles: StudentProfile[];
@@ -42,6 +41,7 @@ interface ProfileModalProps {
   onSignOut: () => void;
   onSignInToSync: () => void;
   onOpenSubscription: () => void;
+  onOpenTutorial: () => void;
 }
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
@@ -58,13 +58,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onSignOut,
   onSignInToSync,
   onOpenSubscription,
+  onOpenTutorial,
 }) => {
   const [name, setName] = useState(activeProfile.name);
   const [classLevel, setClassLevel] = useState(activeProfile.classLevel);
   const isKnownBoard = SYLLABUS_BOARDS.some((b) => b.id === activeProfile.syllabus);
   const [syllabus, setSyllabus] = useState(isKnownBoard ? activeProfile.syllabus : 'Custom');
   const [customSyllabus, setCustomSyllabus] = useState(isKnownBoard ? '' : activeProfile.syllabus);
-  const [language, setLanguage] = useState(activeProfile.language || DEFAULT_LANGUAGE);
   const [selectedTheme, setSelectedTheme] = useState<ThemePreference>(themePreference);
 
   const [subjects, setSubjects] = useState<string[]>(activeProfile.subjects);
@@ -115,7 +115,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       name: name.trim(),
       classLevel,
       syllabus: effectiveSyllabus,
-      language,
+      language: activeProfile.language || DEFAULT_LANGUAGE,
       theme: selectedTheme,
       subjects,
       goal,
@@ -255,19 +255,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <div>
                     <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                       {subState.isActivePass
-                        ? `${SUBSCRIPTION_DURATION_YEARS}-Year Scholar Pass Active (${paidLabel}${
+                        ? `${subState.subscription.durationYears}-Year Premium Pass Active (${paidLabel}${
                             subState.subscription.referralCode
                               ? ` · Code ${subState.subscription.referralCode}`
                               : ' Paid'
                           })`
                         : subState.isExpired
                           ? 'Combine Study & Buddy AI Trial Ended'
-                          : `Premium for Combine Study & Buddy AI (₹${SUBSCRIPTION_PRICE_INR} / ${SUBSCRIPTION_DURATION_YEARS} Yrs)`}
+                          : `2-Year Premium for Combine Study & Buddy AI (₹${SUBSCRIPTION_PRICE_INR} / ${SUBSCRIPTION_DURATION_YEARS} Yrs)`}
                     </p>
                     <p className="text-xs text-slate-600 dark:text-slate-300">
                       {subState.isActivePass
                         ? `Combine Study & Buddy AI unlocked until ${subState.passExpiryDateLabel}${subState.subscription.receiptId ? ` · Receipt ${subState.subscription.receiptId}` : ''}`
-                        : `Unlock Combine Study & Buddy AI for ${SUBSCRIPTION_DURATION_YEARS} years (₹${SUBSCRIPTION_PRICE_INR} one-time or referral code). Other tools stay free.`}
+                        : `Unlock Combine Study & Buddy AI for ${SUBSCRIPTION_DURATION_YEARS} years (₹${SUBSCRIPTION_PRICE_INR} one-time or discount code). Other tools stay free.`}
                     </p>
                   </div>
                 </div>
@@ -287,6 +287,32 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
             );
           })()}
+
+          {/* App Usage Tutorial Quick Launcher */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/50 p-4">
+            <div className="flex items-start gap-2.5">
+              <GraduationCap className="w-5 h-5 text-[#0284C7] dark:text-sky-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                  Interactive App Usage Tutorial
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Step-by-step walkthrough &amp; searchable &ldquo;How Do I…?&rdquo; guide for every Pathwise study tool.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="profile-open-tutorial-btn"
+              onClick={() => {
+                onClose();
+                onOpenTutorial();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              Open App Tutorial
+            </button>
+          </div>
 
           {/* Local Profile Switcher (Guest mode) */}
           {!isAuthenticated && (
@@ -449,15 +475,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Changing your board or class level automatically syncs and updates all subject
-              learning paths to the latest official syllabus.
+              learning paths to the latest official syllabus. YouTube video language can be changed
+              anytime inside YouTube Classes.
             </p>
-
-            <LanguageSelect
-              id="edit-study-language"
-              value={language}
-              onChange={setLanguage}
-              label="Preferred Study Language (English, Malayalam, Hindi & All Languages)"
-            />
 
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">

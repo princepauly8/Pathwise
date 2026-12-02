@@ -47,10 +47,10 @@ interface SubscriptionModalProps {
 }
 
 const INCLUDED_FEATURES = [
-  'Unlimited Buddy AI Tutor — ask syllabus-aligned doubts by text, voice, or photo',
-  'Live Combine Study rooms — study with friends using shared timers & room chat',
-  'Buddy AI responses in 47+ languages including Malayalam (മലയാളം), Hindi & Tamil',
-  'Learning Paths, Study Kit, Exam Revision, YouTube Class, Practice & Planner stay free',
+  'Unlimited Buddy AI Tutor — quick, clear chapter doubts by text, voice, or photo',
+  'Combine Study with friends — live video & voice call rooms with shared timers & chat',
+  '2 full years of premium access for ₹200 (or ₹0.00 with a valid discount code)',
+  'Learning Paths, Notes, Short Notes, Quizzes, PYQs, Revision & YouTube Classes stay free',
 ];
 
 type CheckoutPhase = 'idle' | 'creating_order' | 'awaiting_payment' | 'verifying' | 'redeeming';
@@ -105,7 +105,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           amountInr: SUBSCRIPTION_PRICE_INR,
           amountPaise: SUBSCRIPTION_PRICE_INR * 100,
           currency: 'INR',
-          durationYears: 7,
+          durationYears: SUBSCRIPTION_DURATION_YEARS,
         });
       })
       .finally(() => {
@@ -120,9 +120,12 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   }, [subState.isActivePass]);
 
   const isBusy = phase !== 'idle';
+  const hasAppliedDiscount = Boolean(appliedReferral?.valid);
   const isFreeWithCode = Boolean(appliedReferral?.valid && appliedReferral.isFree);
-  const payableAmountInr = isFreeWithCode ? 0 : SUBSCRIPTION_PRICE_INR;
-  const approxPerYearInr = Math.round(SUBSCRIPTION_PRICE_INR / SUBSCRIPTION_DURATION_YEARS);
+  const payableAmountInr = hasAppliedDiscount && appliedReferral
+    ? appliedReferral.finalAmountInr
+    : SUBSCRIPTION_PRICE_INR;
+  const approxPerYearInr = Math.round(payableAmountInr / SUBSCRIPTION_DURATION_YEARS);
 
   const handleApplyReferralCode = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -136,7 +139,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
     }
 
     const evaluation = evaluateReferralCode(trimmed);
-    if (evaluation.valid && evaluation.isFree) {
+    if (evaluation.valid) {
       setAppliedReferral(evaluation);
       setCodeInput(evaluation.normalizedCode);
       setCodeError(null);
@@ -203,11 +206,15 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
     setNotice(null);
     setPhase('creating_order');
 
+    const appliedCode =
+      hasAppliedDiscount && appliedReferral ? appliedReferral.normalizedCode : undefined;
+
     try {
       const [order] = await Promise.all([
         createSubscriptionOrderApi({
           studentId: profile.id,
           studentName: profile.name,
+          ...(appliedCode ? { discountCode: appliedCode } : {}),
         }),
         loadRazorpayCheckoutScript(),
       ]);
@@ -219,7 +226,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         amount: order.amountPaise,
         currency: 'INR',
         name: 'Pathwise',
-        description: `7-Year Scholar Pass (₹${SUBSCRIPTION_PRICE_INR} one-time)`,
+        description: `${SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass (${formatInrAmount(order.amountInr)} one-time)`,
         order_id: order.orderId,
         prefill: {
           name: profile.name,
@@ -228,6 +235,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         notes: {
           planId: order.planId,
           durationYears: String(order.durationYears),
+          ...(order.referralCode ? { discountCode: order.referralCode } : {}),
         },
         theme: {
           color: '#0284C7',
@@ -242,6 +250,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         studentId: profile.id,
         razorpayPaymentId: rpResponse.razorpay_payment_id,
         razorpaySignature: rpResponse.razorpay_signature,
+        ...(order.referralCode ? { discountCode: order.referralCode } : {}),
       });
 
       const activated = buildActivatedSubscription(
@@ -252,12 +261,13 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           paymentMethod: receipt.paymentMethod,
           receiptId: receipt.receiptId,
           amountInr: receipt.amountInr,
+          ...(receipt.referralCode ? { referralCode: receipt.referralCode } : {}),
         },
         profile.createdAt
       );
 
       setJustActivatedReceipt(receipt.receiptId);
-      setJustActivatedViaCode(null);
+      setJustActivatedViaCode(receipt.referralCode ?? null);
       onActivated(activated);
     } catch (err) {
       if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
@@ -285,7 +295,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             ? 'Verifying Payment...'
             : isFreeWithCode
               ? `Activate Free ${SUBSCRIPTION_DURATION_YEARS}-Year Pass (₹0.00)`
-              : `Pay ₹${SUBSCRIPTION_PRICE_INR} with Razorpay`;
+              : `Pay ${formatInrAmount(payableAmountInr)} with Razorpay`;
 
   const isRazorpayReady = Boolean(gatewayConfig?.configured);
   const canProceed = isFreeWithCode || (!isLoadingConfig && isRazorpayReady);
@@ -309,10 +319,10 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               className="font-display text-2xl font-semibold text-[#0F172A] dark:text-slate-100"
             >
               {subState.isActivePass
-                ? '7-Year Scholar Pass Active'
+                ? `${subState.subscription.durationYears}-Year Premium Pass Active`
                 : locked
-                  ? 'Your 1-Month Free Trial Has Ended'
-                  : `7-Year Scholar Pass — ₹${SUBSCRIPTION_PRICE_INR} One-Time`}
+                  ? `Your ${TRIAL_DURATION_DAYS}-Day Free Trial Has Ended`
+                  : `${SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass — ₹${SUBSCRIPTION_PRICE_INR} One-Time`}
             </h2>
           </div>
 
@@ -338,9 +348,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                   <h3 className="text-base font-semibold text-emerald-950 dark:text-emerald-200">
                     {justActivatedReceipt
                       ? justActivatedViaCode
-                        ? `Code ${justActivatedViaCode} Applied — 7-Year Scholar Pass Unlocked!`
-                        : 'Razorpay Payment Verified — 7-Year Scholar Pass Unlocked!'
-                      : 'Your 7-Year Scholar Pass is Active'}
+                        ? `Code ${justActivatedViaCode} Applied — ${subState.subscription.durationYears}-Year Premium Pass Unlocked!`
+                        : `Razorpay Payment Verified — ${subState.subscription.durationYears}-Year Premium Pass Unlocked!`
+                      : `Your ${subState.subscription.durationYears}-Year Premium Pass is Active`}
                   </h3>
                   <p className="text-sm text-emerald-900 dark:text-emerald-300">
                     Unlimited access to <strong>Combine Study</strong> and <strong>Buddy AI</strong>{' '}
@@ -357,13 +367,13 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                     data-testid="subscription-receipt-amount"
                     className="mt-1 font-mono text-lg font-semibold text-[#0F172A] dark:text-slate-100"
                   >
-                    {formatInrAmount(subState.subscription.amountInr)} · {SUBSCRIPTION_DURATION_YEARS} Years
+                    {formatInrAmount(subState.subscription.amountInr)} · {subState.subscription.durationYears} Years
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 p-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Valid Until</p>
                   <p className="mt-1 text-sm font-semibold text-[#0F172A] dark:text-slate-100">
-                    {subState.passExpiryDateLabel || '7 Years'}
+                    {subState.passExpiryDateLabel || `${subState.subscription.durationYears} Years`}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-800/60 p-4">
@@ -403,7 +413,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                     <strong>Combine Study</strong> &amp; <strong>Buddy AI</strong> ended on{' '}
                     <strong>{subState.trialEndDateLabel}</strong>. Activate the{' '}
                     <strong>
-                      ₹{SUBSCRIPTION_PRICE_INR} / {SUBSCRIPTION_DURATION_YEARS}-Year Scholar Pass
+                      ₹{SUBSCRIPTION_PRICE_INR} / {SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass
                     </strong>{' '}
                     or apply a referral / discount code below to unlock them — all other study tools
                     remain free.
@@ -417,18 +427,18 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                   <div className="space-y-2">
                     <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300">
                       <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      7-Year Scholar Pass
+                      {SUBSCRIPTION_DURATION_YEARS}-Year Premium Pass
                     </div>
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span
                         data-testid="subscription-payable-amount"
                         className={`font-mono text-4xl font-bold tracking-tight ${
-                          isFreeWithCode ? 'text-emerald-400' : 'text-white'
+                          hasAppliedDiscount ? 'text-emerald-400' : 'text-white'
                         }`}
                       >
                         {formatInrAmount(payableAmountInr)}
                       </span>
-                      {isFreeWithCode && (
+                      {hasAppliedDiscount && (
                         <span className="font-mono text-base text-slate-400 line-through">
                           ₹{SUBSCRIPTION_PRICE_INR}
                         </span>
@@ -440,7 +450,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                     <p className="text-xs text-slate-300 leading-relaxed">
                       {isFreeWithCode
                         ? `100% discount applied with code ${appliedReferral?.normalizedCode}. No payment required.`
-                        : `One-time payment of ₹${SUBSCRIPTION_PRICE_INR}. Works out to just ~₹${approxPerYearInr} per year — no monthly renewals.`}
+                        : hasAppliedDiscount && appliedReferral
+                          ? `₹${appliedReferral.discountAmountInr} discount applied with code ${appliedReferral.normalizedCode}. One-time payable amount is ${formatInrAmount(payableAmountInr)} (~₹${approxPerYearInr}/yr).`
+                          : `One-time payment of ₹${SUBSCRIPTION_PRICE_INR}. Works out to just ~₹${approxPerYearInr} per year — no monthly renewals.`}
                     </p>
                   </div>
 
@@ -500,7 +512,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                     className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono uppercase tracking-wide text-[#0F172A] dark:text-slate-100 placeholder:normal-case placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#0284C7] dark:focus:border-sky-400 focus:outline-none"
                   />
 
-                  {isFreeWithCode ? (
+                  {hasAppliedDiscount ? (
                     <button
                       type="button"
                       onClick={handleRemoveReferralCode}
@@ -521,7 +533,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                   )}
                 </div>
 
-                {isFreeWithCode && appliedReferral && (
+                {hasAppliedDiscount && appliedReferral && (
                   <p
                     data-testid="subscription-referral-success"
                     className="text-xs font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5"
@@ -551,7 +563,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                     <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                       {isFreeWithCode
                         ? `Referral Discount Applied (${formatInrAmount(0)} Payable)`
-                        : `Secured by Razorpay Checkout (₹${SUBSCRIPTION_PRICE_INR} INR)`}
+                        : hasAppliedDiscount && appliedReferral
+                          ? `Secured by Razorpay Checkout (${formatInrAmount(payableAmountInr)} INR · Code ${appliedReferral.normalizedCode})`
+                          : `Secured by Razorpay Checkout (₹${SUBSCRIPTION_PRICE_INR} INR)`}
                     </h3>
                   </div>
                   <span className="text-xs text-slate-500 dark:text-slate-400">

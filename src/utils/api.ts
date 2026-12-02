@@ -12,6 +12,7 @@ import type {
   StudyPace,
   SubjectPath,
   TutorMessage,
+  YouTubeImportantQuestion,
   YouTubeQuizQuestion,
 } from '../types/study';
 import { classifySubjectDomain } from './learningPath';
@@ -71,7 +72,7 @@ export async function generateLearningPathsApi(params: {
 }): Promise<SubjectPath[]> {
   const data = await postJson<{
     paths: Array<Omit<SubjectPath, 'domain'>>;
-  }>('/api/learning-path', params);
+  }>('/api/learning-path', { ...params, language: 'English' }, 90000);
 
   return (data.paths ?? []).map((p) => ({
     ...p,
@@ -108,7 +109,7 @@ export async function autoUpdateBoardSyllabusApi(params: {
     groundedWithSearch: boolean;
     syncedAt: string;
     paths: Array<Omit<SubjectPath, 'domain'>>;
-  }>('/api/syllabus/auto-update', params, 60000);
+  }>('/api/syllabus/auto-update', { ...params, language: 'English' }, 90000);
 
   const normalizedPaths = (Array.isArray(data.paths) ? data.paths : []).map((p) => ({
     ...p,
@@ -156,8 +157,31 @@ export async function generateLessonApi(params: {
   goal: StudyGoal;
   mode?: 'standard' | 'simpler' | 'real_world';
 }): Promise<LessonContent> {
-  const data = await postJson<{ lesson: LessonContent }>('/api/lesson', params);
+  const data = await postJson<{ lesson: LessonContent }>(
+    '/api/lesson',
+    { ...params, language: 'English' },
+    50000
+  );
   return data.lesson;
+}
+
+export interface ShortNotesResponse {
+  chapterOverview: string;
+  shortNotes: string[];
+  mustRememberFormulas: string[];
+  examTraps: string[];
+  generatedAt: string;
+}
+
+export async function generateShortNotesApi(params: {
+  classLevel: string;
+  syllabus: string;
+  subject: string;
+  moduleTitle: string;
+  concepts?: string[];
+  objectives?: string[];
+}): Promise<ShortNotesResponse> {
+  return postJson<ShortNotesResponse>('/api/short-notes', params, 45000);
 }
 
 export interface LessonNotesSummary {
@@ -198,7 +222,11 @@ export async function generateQuizApi(params: {
   concepts: string[];
   count?: number;
 }): Promise<QuizQuestion[]> {
-  const data = await postJson<{ questions: QuizQuestion[] }>('/api/quiz', params);
+  const data = await postJson<{ questions: QuizQuestion[] }>(
+    '/api/quiz',
+    { ...params, language: 'English' },
+    90000
+  );
   return data.questions ?? [];
 }
 
@@ -383,8 +411,9 @@ export async function generateYouTubeQuizApi(params: {
   summary: string;
   keyTakeaways: string[];
   questions: YouTubeQuizQuestion[];
+  importantQuestions: YouTubeImportantQuestion[];
 }> {
-  return postJson('/api/youtube/quiz', params, 50000);
+  return postJson('/api/youtube/quiz', { ...params, language: 'English' }, 90000);
 }
 
 export async function generateUploadedVideoQuizApi(params: {
@@ -401,38 +430,40 @@ export async function generateUploadedVideoQuizApi(params: {
   summary: string;
   keyTakeaways: string[];
   questions: YouTubeQuizQuestion[];
+  importantQuestions: YouTubeImportantQuestion[];
 }> {
-  return postJson('/api/video/quiz', params, 60000);
+  return postJson('/api/video/quiz', { ...params, language: 'English' }, 75000);
 }
 
 export interface SubscriptionConfigResponse {
   provider: 'razorpay';
   configured: boolean;
-  planId: 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
+  planId: 'scholar_2yr_200inr' | 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
   amountInr: number;
   amountPaise: number;
   currency: 'INR';
-  durationYears: 7;
+  durationYears: 2 | 7;
 }
 
 export interface SubscriptionOrderResponse {
   orderId: string;
   orderToken: string;
   razorpayKeyId: string;
-  planId: 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
+  planId: 'scholar_2yr_200inr' | 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
   amountInr: number;
   amountPaise: number;
   currency: 'INR';
-  durationYears: 7;
+  durationYears: 2 | 7;
+  referralCode?: string;
   mode: 'razorpay';
 }
 
 export interface VerifiedSubscriptionReceipt {
   receiptId: string;
-  planId: 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
+  planId: 'scholar_2yr_200inr' | 'scholar_7yr_200inr' | 'scholar_7yr_100inr';
   amountInr: number;
   currency: 'INR';
-  durationYears: 7;
+  durationYears: 2 | 7;
   subscribedAt: string;
   expiresAt: string;
   paymentMethod: string;
@@ -457,6 +488,7 @@ export async function fetchSubscriptionConfigApi(): Promise<SubscriptionConfigRe
 export async function createSubscriptionOrderApi(params: {
   studentId: string;
   studentName: string;
+  discountCode?: string;
 }): Promise<SubscriptionOrderResponse> {
   return postJson('/api/subscription/create-order', params, 15000);
 }
@@ -467,6 +499,7 @@ export async function verifySubscriptionPaymentApi(params: {
   studentId: string;
   razorpayPaymentId: string;
   razorpaySignature: string;
+  discountCode?: string;
 }): Promise<VerifiedSubscriptionReceipt> {
   return postJson('/api/subscription/verify-payment', params, 15000);
 }

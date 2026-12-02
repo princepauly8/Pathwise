@@ -163,7 +163,7 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
         studentName: profile.name,
         classLevel: profile.classLevel,
         syllabus: profile.syllabus,
-        language: profile.language,
+        language: 'English',
         subject: activeSubject,
         theme: activeSession.theme,
       });
@@ -191,7 +191,7 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
             <span aria-hidden="true">·</span> {profile.dailyMinutes} min/day plan
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
-            Study Time Table & 10-Min Motivation
+            Study Time Table, Alerts &amp; Optional Motivation
           </h1>
         </div>
 
@@ -243,7 +243,7 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
             }`}
           >
             <Flame className="w-4 h-4 text-[#0284C7] dark:text-sky-400" aria-hidden="true" />
-            10-Min Motivation Class
+            Motivation Classes (Optional)
           </button>
         </div>
       </div>
@@ -480,6 +480,10 @@ export const PlannerMotivation: React.FC<PlannerMotivationProps> = ({
       {/* TAB 3: OPTIONAL 10-MINUTE MOTIVATION CLASSES */}
       {activeTab === 'motivation' && (
         <section aria-label="Optional 10-minute motivation classes" className="space-y-6">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            100% optional — take a focused 10-minute reset anytime you want, or jump straight back
+            to your Study Time Table.
+          </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {MOTIVATION_LIBRARY.map((session) => {
               const isSelected = activeSession.theme === session.theme;

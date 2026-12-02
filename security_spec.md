@@ -4,7 +4,7 @@
 1. **Strict Ownership & PII Isolation**: A `/students/{userId}` document contains private PII (`email`, `name`, academic profile) and may ONLY be read, created, updated, or deleted by the verified user whose `request.auth.uid == userId` and `request.auth.token.email_verified == true`. Listing `/students` is strictly denied.
 2. **Master Gate Relational Integrity**: Every `/students/{userId}/subjectPaths/{subjectKey}` and `/students/{userId}/tutorThreads/{subjectKey}` write requires that the parent `/students/{userId}` document exists and that `data.uid == request.auth.uid == userId`.
 3. **Zero Privilege Escalation / Zero Shadow Fields**: Every `create` enforces `hasAll` + `hasOnly` against the exact blueprint schema; every `update` begins with `isValid[Entity](incoming())`, locks immutable identity/creation fields (`uid`, `email`, `createdAt`, `subjectKey`), and uses named actions with `affectedKeys().hasOnly(...)`.
-4. **Temporal & Volumetric Integrity**: `createdAt` and `updatedAt` must strictly equal `request.time`. All strings, IDs, and arrays enforce explicit upper/lower bounds (`subjects` 1..8, `modules` 1..8, `messages` 0..40).
+4. **Temporal & Volumetric Integrity**: `createdAt` and `updatedAt` must strictly equal `request.time`. All strings, IDs, and arrays enforce explicit upper/lower bounds (`subjects` 1..8, `modules` 1..30, `messages` 0..40, `questions` 0..60, `importantQuestions` 0..15).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (All Must Be Denied)
 1. **Unauthenticated Read (`GET /students/user-a`)**: `auth = null` -> DENIED.

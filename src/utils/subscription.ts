@@ -1,12 +1,14 @@
 import type { StudentSubscription, WorkspaceView } from '../types/study';
 
-export const SUBSCRIPTION_PLAN_ID = 'scholar_7yr_200inr' as const;
-export const LEGACY_SUBSCRIPTION_PLAN_ID = 'scholar_7yr_100inr' as const;
+export const SUBSCRIPTION_PLAN_ID = 'scholar_2yr_200inr' as const;
+export const LEGACY_SUBSCRIPTION_PLAN_IDS = ['scholar_7yr_200inr', 'scholar_7yr_100inr'] as const;
 export const TRIAL_DURATION_DAYS = 30;
 export const SUBSCRIPTION_PRICE_INR = 200;
 export const SUBSCRIPTION_CURRENCY = 'INR' as const;
-export const SUBSCRIPTION_DURATION_YEARS = 7;
+export const SUBSCRIPTION_DURATION_YEARS = 2 as const;
 export const FREE_REFERRAL_CODE = 'PRINCE' as const;
+export const PATHWISE_DISCOUNT_CODE = 'PATHWISE' as const;
+export const PATHWISE_DISCOUNT_PRICE_INR = 150 as const;
 export const PREMIUM_ONLY_VIEWS = ['combine', 'tutor'] as const;
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -65,6 +67,19 @@ export function evaluateReferralCode(rawCode: string): ReferralCodeEvaluation {
     };
   }
 
+  if (normalizedCode === PATHWISE_DISCOUNT_CODE) {
+    const discountAmountInr = SUBSCRIPTION_PRICE_INR - PATHWISE_DISCOUNT_PRICE_INR;
+    return {
+      normalizedCode,
+      valid: true,
+      isFree: false,
+      originalAmountInr: SUBSCRIPTION_PRICE_INR,
+      discountAmountInr,
+      finalAmountInr: PATHWISE_DISCOUNT_PRICE_INR,
+      message: `Code ${PATHWISE_DISCOUNT_CODE} applied — ₹${discountAmountInr} off! Payable amount is ₹${PATHWISE_DISCOUNT_PRICE_INR}.`,
+    };
+  }
+
   return {
     normalizedCode,
     valid: false,
@@ -113,7 +128,8 @@ export function ensureStudentSubscription(
 ): StudentSubscription {
   const hasKnownPlan =
     existing &&
-    (existing.planId === SUBSCRIPTION_PLAN_ID || existing.planId === LEGACY_SUBSCRIPTION_PLAN_ID);
+    (existing.planId === SUBSCRIPTION_PLAN_ID ||
+      (LEGACY_SUBSCRIPTION_PLAN_IDS as readonly string[]).includes(existing.planId));
 
   if (
     hasKnownPlan &&
@@ -121,9 +137,14 @@ export function ensureStudentSubscription(
     typeof existing.trialEndsAt === 'string'
   ) {
     const isActive = existing.status === 'active';
+    const isLegacyActive =
+      isActive && (LEGACY_SUBSCRIPTION_PLAN_IDS as readonly string[]).includes(existing.planId);
     const preservedAmount =
       isActive &&
-      (existing.amountInr === 0 || existing.amountInr === 100 || existing.amountInr === SUBSCRIPTION_PRICE_INR)
+      (existing.amountInr === 0 ||
+        existing.amountInr === 100 ||
+        existing.amountInr === PATHWISE_DISCOUNT_PRICE_INR ||
+        existing.amountInr === SUBSCRIPTION_PRICE_INR)
         ? existing.amountInr
         : SUBSCRIPTION_PRICE_INR;
 
@@ -132,7 +153,7 @@ export function ensureStudentSubscription(
       planId: isActive ? existing.planId : SUBSCRIPTION_PLAN_ID,
       amountInr: preservedAmount,
       currency: SUBSCRIPTION_CURRENCY,
-      durationYears: SUBSCRIPTION_DURATION_YEARS,
+      durationYears: isLegacyActive ? 7 : SUBSCRIPTION_DURATION_YEARS,
     };
   }
   return createInitialTrialSubscription(accountCreatedAt);
@@ -231,7 +252,9 @@ export function buildActivatedSubscription(
 ): StudentSubscription {
   const base = ensureStudentSubscription(existing, accountCreatedAt);
   const finalAmount =
-    receipt.amountInr === 0 || receipt.amountInr === SUBSCRIPTION_PRICE_INR
+    receipt.amountInr === 0 ||
+    receipt.amountInr === PATHWISE_DISCOUNT_PRICE_INR ||
+    receipt.amountInr === SUBSCRIPTION_PRICE_INR
       ? receipt.amountInr
       : SUBSCRIPTION_PRICE_INR;
   const cleanReferral = receipt.referralCode?.trim().toUpperCase();

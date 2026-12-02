@@ -68,9 +68,13 @@
           "type": "array",
           "description": "Optional bounded list of unique YYYY-MM-DD local calendar dates on which the student completed at least one learning module (0 to 365 dates)."
         },
+        "dailyStudyLog": {
+          "type": "object",
+          "description": "Optional bounded map of up to 90 recent YYYY-MM-DD local dates to integer study minutes logged (0 to 600 minutes per day)."
+        },
         "subscription": {
           "type": "object",
-          "description": "Student subscription state tracking the 1-month (30-day) free trial, the 7-year ₹200 INR Scholar Pass, and optional ₹0 referral/discount code (PRINCE) redemption."
+          "description": "Student subscription state tracking the 30-day free trial, the 2-year ₹200 INR Premium Pass (Combine Study & Buddy AI), optional ₹150 discount code (PATHWISE), and optional ₹0 referral/discount code (PRINCE) redemption."
         },
         "reminders": {
           "type": "object",
@@ -150,7 +154,7 @@
         },
         "modules": {
           "type": "array",
-          "description": "Bounded list of 1 to 8 staged learning modules."
+          "description": "Bounded list of 1 to 30 complete syllabus chapters/modules."
         },
         "createdAt": {
           "type": "string",
@@ -290,6 +294,10 @@
         "questions": {
           "type": "array",
           "description": "Bounded list of up to 60 AI-generated and student-added quiz questions."
+        },
+        "importantQuestions": {
+          "type": "array",
+          "description": "Optional bounded list of up to 15 high-weightage exam important questions with model answers extracted from the YouTube class."
         },
         "bestQuizScore": {
           "type": "integer",
