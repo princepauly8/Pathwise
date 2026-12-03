@@ -181,6 +181,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
   >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const playerSectionRef = useRef<HTMLDivElement | null>(null);
+  const videoRequestSeqRef = useRef<number>(0);
   const [uploadTitleInput, setUploadTitleInput] = useState('');
 
   // Combined saved YouTube classes + session uploaded video classes
@@ -310,6 +311,8 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
   };
 
   const selectSavedClass = (cls: YouTubeClassItem) => {
+    videoRequestSeqRef.current += 1;
+    setIsGeneratingQuiz(false);
     setLoadingPreview(null);
     setActiveClassId(cls.id);
     setAnswers({});
@@ -323,6 +326,7 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
 
   // Play a YouTube class directly & generate interactive English quiz + important questions from it
   const handleSelectYouTubeVideo = async (video: YouTubeSearchVideo) => {
+    const requestSeq = ++videoRequestSeqRef.current;
     setError(null);
     setAnswers({});
     setSubmitted(false);
@@ -371,6 +375,9 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
         count: questionCount,
       });
 
+      // Ignore stale response if the user switched to another video while this was generating
+      if (videoRequestSeqRef.current !== requestSeq) return;
+
       const now = new Date().toISOString();
       const newClass: YouTubeClassItem = {
         id: `yt-${video.videoId}-${Date.now()}`,
@@ -393,12 +400,15 @@ export const YouTubeClassStudio: React.FC<YouTubeClassStudioProps> = ({
       setActiveClassId(newClass.id);
       setLoadingPreview(null);
     } catch (err) {
+      if (videoRequestSeqRef.current !== requestSeq) return;
       setError(
         err instanceof Error ? err.message : 'Unable to generate quiz questions for this video.'
       );
       setLoadingPreview(null);
     } finally {
-      setIsGeneratingQuiz(false);
+      if (videoRequestSeqRef.current === requestSeq) {
+        setIsGeneratingQuiz(false);
+      }
     }
   };
 

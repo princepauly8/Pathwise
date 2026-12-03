@@ -131,6 +131,16 @@ export async function createGoogleMeetSpace(
   accessToken: string,
   accessType?: 'OPEN' | 'TRUSTED' | 'RESTRICTED'
 ): Promise<GoogleMeetSpace> {
+  const sendCreateRequest = (payload: Record<string, unknown>) =>
+    fetch('https://meet.googleapis.com/v2/spaces', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
   const body = accessType
     ? {
         config: {
@@ -139,14 +149,16 @@ export async function createGoogleMeetSpace(
       }
     : {};
 
-  const res = await fetch('https://meet.googleapis.com/v2/spaces', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await sendCreateRequest(body);
+
+  // Consumer @gmail.com accounts or restricted Workspace policies may reject
+  // explicit config.accessType on space creation; retry with account default {}.
+  if (!res.ok && accessType && (res.status === 400 || res.status === 403)) {
+    const fallbackRes = await sendCreateRequest({});
+    if (fallbackRes.ok) {
+      return parseGoogleMeetResponse<GoogleMeetSpace>(fallbackRes);
+    }
+  }
 
   return parseGoogleMeetResponse<GoogleMeetSpace>(res);
 }

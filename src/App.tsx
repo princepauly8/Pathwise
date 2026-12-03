@@ -55,7 +55,6 @@ import {
   createOrUpdateStudentAccountDoc,
   deleteYouTubeClassDoc,
   loadStudentWorkspaceFromFirestore,
-  saveStudentCompletedDatesDoc,
   saveStudentDailyStudyLogDoc,
   saveStudentLanguageDoc,
   saveStudentRemindersDoc,
@@ -192,8 +191,29 @@ function initLocalState(): {
   return { profiles: storedProfiles, activeId: null, guestMode: false };
 }
 
+function formatUserFacingError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
+  const raw = err.message.trim();
+  if (raw.startsWith('{') && raw.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      const detail = (parsed.error || '').toLowerCase();
+      if (detail.includes('permission') || detail.includes('insufficient')) {
+        return 'Your account could not access cloud storage right now. Please sign out and sign back in, or try again in a moment.';
+      }
+      if (detail.includes('offline') || detail.includes('unavailable') || detail.includes('network')) {
+        return 'Unable to reach cloud storage right now. Check your internet connection and try again.';
+      }
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return raw;
+}
+
 export default function App() {
-  const initial = initLocalState();
+  const [initial] = useState(() => initLocalState());
 
   // Firebase authentication & cloud profile state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -227,7 +247,8 @@ export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>(() =>
     inviteRoomCode.length >= 4 ? 'combine' : 'paths'
   );
-  const activeProfile: StudentProfile | null = firebaseUser
+  const isCloudSessionActive = Boolean(firebaseUser && !guestMode);
+  const activeProfile: StudentProfile | null = isCloudSessionActive
     ? cloudProfile
     : guestMode
     ? profiles.find((p) => p.id === activeLocalId) ?? null
@@ -328,15 +349,15 @@ export default function App() {
                 hydrated.paths[firstSub]?.modules[0]?.id ??
                 null
             );
-            setActiveView(inviteRoomCode.length >= 4 ? 'combine' : 'paths');
+            setActiveView((prev) =>
+              prev === 'combine' || inviteRoomCode.length >= 4 ? 'combine' : 'paths'
+            );
           } else {
             setCloudProfile(null);
           }
         } catch (err) {
           setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load your saved student profile right now.'
+            formatUserFacingError(err, 'Unable to load your saved student profile right now.')
           );
           setCloudProfile(null);
         } finally {
@@ -480,7 +501,7 @@ export default function App() {
   ]);
 
   const updateActiveProfile = (updater: (profile: StudentProfile) => StudentProfile) => {
-    if (firebaseUser) {
+    if (isCloudSessionActive) {
       setCloudProfile((prev) => (prev ? updater(prev) : prev));
       return;
     }
@@ -489,17 +510,10 @@ export default function App() {
   };
 
   const persistPathIfAuthenticated = (subjectPath: SubjectPath) => {
-    if (!firebaseUser) return;
+    if (!isCloudSessionActive || !firebaseUser) return;
     saveSubjectPathDoc(firebaseUser.uid, subjectPath).catch((err) => {
       console.error('Failed to sync subject path:', err);
       setSyncNotice('Changes are active locally; cloud sync will retry on next update.');
-    });
-  };
-
-  const persistCompletedDatesIfAuthenticated = (completedDates: string[]) => {
-    if (!firebaseUser) return;
-    saveStudentCompletedDatesDoc(firebaseUser.uid, completedDates).catch((err) => {
-      console.error('Failed to sync study streak:', err);
     });
   };
 
@@ -507,13 +521,18 @@ export default function App() {
     dailyStudyLog: Record<string, number>,
     completedDates?: string[]
   ) => {
-    if (!firebaseUser) return;
+    if (!isCloudSessionActive || !firebaseUser) return;
     saveStudentDailyStudyLogDoc(firebaseUser.uid, dailyStudyLog, completedDates).catch((err) => {
       console.error('Failed to sync daily study log:', err);
     });
   };
 
   const handleGoogleSignIn = async () => {
+    if (firebaseUser) {
+      setGuestMode(false);
+      setIsProfileModalOpen(false);
+      return;
+    }
     setIsSigningIn(true);
     setAuthError(null);
     setSyncNotice(null);
@@ -648,6 +667,7 @@ export default function App() {
           Object.values(pathsRecord).map((path) => saveSubjectPathDoc(firebaseUser.uid, path))
         );
 
+        setGuestMode(false);
         setCloudProfile(newCloudProfile);
         setActiveSubject(newCloudProfile.subjects[0]);
         setSelectedModuleId(pathsRecord[newCloudProfile.subjects[0]]?.modules[0]?.id ?? null);
@@ -681,7 +701,7 @@ export default function App() {
       }
     } catch (err) {
       setOnboardingError(
-        err instanceof Error ? err.message : 'Unable to generate learning paths.'
+        formatUserFacingError(err, 'Unable to generate learning paths.')
       );
     } finally {
       setIsGeneratingProfile(false);
@@ -788,30 +808,27 @@ export default function App() {
     params: { title: string; stage?: LearningModule['stage']; focus?: string }
   ) => {
     if (!activeProfile || !params.title.trim()) return;
-    let updatedPathToPersist: SubjectPath | null = null;
-    updateActiveProfile((p) => {
-      const targetPath = p.paths[subject];
-      if (!targetPath) return p;
-      const nextPath = appendCustomChapterToPath(targetPath, params);
-      updatedPathToPersist = nextPath;
-      return {
-        ...p,
-        paths: {
-          ...p.paths,
-          [subject]: nextPath,
-        },
-      };
-    });
-    if (updatedPathToPersist) {
-      const persisted = updatedPathToPersist as SubjectPath;
-      const added = persisted.modules[persisted.modules.length - 1];
-      if (added) setSelectedModuleId(added.id);
-      persistPathIfAuthenticated(persisted);
-    }
+    const targetPath = activeProfile.paths[subject];
+    if (!targetPath) return;
+
+    const nextPath = appendCustomChapterToPath(targetPath, params);
+    const added = nextPath.modules[nextPath.modules.length - 1];
+
+    updateActiveProfile((p) => ({
+      ...p,
+      paths: {
+        ...p.paths,
+        [subject]: nextPath,
+      },
+    }));
+
+    if (added) setSelectedModuleId(added.id);
+    persistPathIfAuthenticated(nextPath);
   };
 
   const handleAdaptOrGeneratePath = async (subject: string, note?: string) => {
     if (!activeProfile) return;
+    const existingPathsSnapshot = activeProfile.paths;
     setAdaptingSubject(subject);
     setAdaptError(null);
     try {
@@ -827,25 +844,24 @@ export default function App() {
       });
 
       if (generated) {
-        let mergedToPersist: SubjectPath = generated;
+        const mergedMap = mergeSyncedSubjectPaths(existingPathsSnapshot, [generated], true);
+        const mergedPath = mergedMap[subject] ?? generated;
         updateActiveProfile((p) => {
-          const mergedMap = mergeSyncedSubjectPaths(p.paths, [generated], true);
-          const mergedPath = mergedMap[subject] ?? generated;
-          mergedToPersist = mergedPath;
+          const latestMergedMap = mergeSyncedSubjectPaths(p.paths, [generated], true);
           return {
             ...p,
             paths: {
               ...p.paths,
-              [subject]: mergedPath,
+              [subject]: latestMergedMap[subject] ?? mergedPath,
             },
           };
         });
         setSelectedModuleId(
-          mergedToPersist.modules.find((m) => m.status === 'in_progress')?.id ??
-            mergedToPersist.modules[0]?.id ??
+          mergedPath.modules.find((m) => m.status === 'in_progress')?.id ??
+            mergedPath.modules[0]?.id ??
             null
         );
-        persistPathIfAuthenticated(mergedToPersist);
+        persistPathIfAuthenticated(mergedPath);
       }
     } catch (err) {
       setAdaptError(err instanceof Error ? err.message : `Failed to update ${subject} path.`);
@@ -966,7 +982,7 @@ export default function App() {
       syllabus: cleanBoard,
     }));
 
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       createOrUpdateStudentAccountDoc(firebaseUser.uid, firebaseUser.email ?? '', {
         name: updatedProfile.name,
         classLevel: updatedProfile.classLevel,
@@ -1000,6 +1016,7 @@ export default function App() {
     mode: 'standard' | 'simpler' | 'real_world'
   ) => {
     if (!activeProfile) return;
+    const currentPathSnapshot = activeProfile.paths[subject];
     setIsLoadingLesson(true);
     setLessonError(null);
     try {
@@ -1015,36 +1032,36 @@ export default function App() {
         mode,
       });
 
-      let updatedPathToPersist: SubjectPath | null = null;
+      const applyLessonToPath = (basePath: SubjectPath): SubjectPath => ({
+        ...basePath,
+        modules: basePath.modules.map((m) =>
+          m.id === module.id
+            ? {
+                ...m,
+                lesson: {
+                  ...lesson,
+                  shortNotesMeta: m.lesson?.shortNotesMeta,
+                },
+              }
+            : m
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+
       updateActiveProfile((p) => {
         const currentPath = p.paths[subject];
         if (!currentPath) return p;
-        const updatedPath: SubjectPath = {
-          ...currentPath,
-          modules: currentPath.modules.map((m) =>
-            m.id === module.id
-              ? {
-                  ...m,
-                  lesson: {
-                    ...lesson,
-                    shortNotesMeta: m.lesson?.shortNotesMeta,
-                  },
-                }
-              : m
-          ),
-          updatedAt: new Date().toISOString(),
-        };
-        updatedPathToPersist = updatedPath;
         return {
           ...p,
           paths: {
             ...p.paths,
-            [subject]: updatedPath,
+            [subject]: applyLessonToPath(currentPath),
           },
         };
       });
-      if (updatedPathToPersist) {
-        persistPathIfAuthenticated(updatedPathToPersist);
+
+      if (currentPathSnapshot) {
+        persistPathIfAuthenticated(applyLessonToPath(currentPathSnapshot));
       }
     } catch (err) {
       setLessonError(err instanceof Error ? err.message : 'Unable to generate tailored study kit.');
@@ -1055,6 +1072,7 @@ export default function App() {
 
   const handleGenerateShortNotes = async (subject: string, module: LearningModule) => {
     if (!activeProfile) return;
+    const currentPathSnapshot = activeProfile.paths[subject];
     setIsLoadingShortNotes(true);
     setShortNotesError(null);
     try {
@@ -1067,71 +1085,71 @@ export default function App() {
         objectives: module.objectives,
       });
 
-      let updatedPathToPersist: SubjectPath | null = null;
+      const applyShortNotesToPath = (basePath: SubjectPath): SubjectPath => ({
+        ...basePath,
+        modules: basePath.modules.map((m) => {
+          if (m.id !== module.id) return m;
+          const existingLesson = m.lesson;
+          const nextLesson = existingLesson
+            ? {
+                ...existingLesson,
+                shortNotes: result.shortNotes,
+                shortNotesMeta: {
+                  chapterOverview: result.chapterOverview,
+                  mustRememberFormulas: result.mustRememberFormulas,
+                  examTraps: result.examTraps,
+                  generatedAt: result.generatedAt,
+                },
+              }
+            : {
+                summary: result.chapterOverview || m.subtitle,
+                concepts: m.concepts.map((c) => ({
+                  heading: c,
+                  explanation: m.whyItMatters,
+                })),
+                shortNotes: result.shortNotes,
+                shortNotesMeta: {
+                  chapterOverview: result.chapterOverview,
+                  mustRememberFormulas: result.mustRememberFormulas,
+                  examTraps: result.examTraps,
+                  generatedAt: result.generatedAt,
+                },
+                workedExample: {
+                  prompt: `Key exam application for ${m.title}`,
+                  steps: m.objectives,
+                  takeaway: m.whyItMatters,
+                },
+                recallCheck: {
+                  question: `Which core focus is central to ${m.title}?`,
+                  options: [
+                    m.concepts[0] || m.title,
+                    'Unrelated topic',
+                    'Optional footnote only',
+                    'None of the above',
+                  ],
+                  correctIndex: 0,
+                  explanation: `${m.concepts[0] || m.title} is a core concept of this chapter.`,
+                },
+              };
+          return { ...m, lesson: nextLesson };
+        }),
+        updatedAt: new Date().toISOString(),
+      });
+
       updateActiveProfile((p) => {
         const currentPath = p.paths[subject];
         if (!currentPath) return p;
-        const updatedPath: SubjectPath = {
-          ...currentPath,
-          modules: currentPath.modules.map((m) => {
-            if (m.id !== module.id) return m;
-            const existingLesson = m.lesson;
-            const nextLesson = existingLesson
-              ? {
-                  ...existingLesson,
-                  shortNotes: result.shortNotes,
-                  shortNotesMeta: {
-                    chapterOverview: result.chapterOverview,
-                    mustRememberFormulas: result.mustRememberFormulas,
-                    examTraps: result.examTraps,
-                    generatedAt: result.generatedAt,
-                  },
-                }
-              : {
-                  summary: result.chapterOverview || m.subtitle,
-                  concepts: m.concepts.map((c) => ({
-                    heading: c,
-                    explanation: m.whyItMatters,
-                  })),
-                  shortNotes: result.shortNotes,
-                  shortNotesMeta: {
-                    chapterOverview: result.chapterOverview,
-                    mustRememberFormulas: result.mustRememberFormulas,
-                    examTraps: result.examTraps,
-                    generatedAt: result.generatedAt,
-                  },
-                  workedExample: {
-                    prompt: `Key exam application for ${m.title}`,
-                    steps: m.objectives,
-                    takeaway: m.whyItMatters,
-                  },
-                  recallCheck: {
-                    question: `Which core focus is central to ${m.title}?`,
-                    options: [
-                      m.concepts[0] || m.title,
-                      'Unrelated topic',
-                      'Optional footnote only',
-                      'None of the above',
-                    ],
-                    correctIndex: 0,
-                    explanation: `${m.concepts[0] || m.title} is a core concept of this chapter.`,
-                  },
-                };
-            return { ...m, lesson: nextLesson };
-          }),
-          updatedAt: new Date().toISOString(),
-        };
-        updatedPathToPersist = updatedPath;
         return {
           ...p,
           paths: {
             ...p.paths,
-            [subject]: updatedPath,
+            [subject]: applyShortNotesToPath(currentPath),
           },
         };
       });
-      if (updatedPathToPersist) {
-        persistPathIfAuthenticated(updatedPathToPersist);
+
+      if (currentPathSnapshot) {
+        persistPathIfAuthenticated(applyShortNotesToPath(currentPathSnapshot));
       }
     } catch (err) {
       setShortNotesError(
@@ -1144,6 +1162,7 @@ export default function App() {
 
   const handleGenerateQuiz = async (subject: string, module: LearningModule) => {
     if (!activeProfile) return;
+    const currentPathSnapshot = activeProfile.paths[subject];
     setIsGeneratingQuiz(true);
     setQuizError(null);
     try {
@@ -1157,28 +1176,28 @@ export default function App() {
         count: 50,
       });
 
-      let updatedPathToPersist: SubjectPath | null = null;
+      const applyQuizToPath = (basePath: SubjectPath): SubjectPath => ({
+        ...basePath,
+        modules: basePath.modules.map((m) =>
+          m.id === module.id ? { ...m, quiz: questions } : m
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+
       updateActiveProfile((p) => {
         const currentPath = p.paths[subject];
         if (!currentPath) return p;
-        const updatedPath: SubjectPath = {
-          ...currentPath,
-          modules: currentPath.modules.map((m) =>
-            m.id === module.id ? { ...m, quiz: questions } : m
-          ),
-          updatedAt: new Date().toISOString(),
-        };
-        updatedPathToPersist = updatedPath;
         return {
           ...p,
           paths: {
             ...p.paths,
-            [subject]: updatedPath,
+            [subject]: applyQuizToPath(currentPath),
           },
         };
       });
-      if (updatedPathToPersist) {
-        persistPathIfAuthenticated(updatedPathToPersist);
+
+      if (currentPathSnapshot) {
+        persistPathIfAuthenticated(applyQuizToPath(currentPathSnapshot));
       }
     } catch (err) {
       setQuizError(err instanceof Error ? err.message : 'Unable to generate quiz.');
@@ -1305,7 +1324,7 @@ export default function App() {
       completedDates: justCompletedSlot ? nextCompletedDates : p.completedDates,
       dailyStudyLog: justCompletedSlot ? nextDailyStudyLog : p.dailyStudyLog,
     }));
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       saveStudentTimetableDoc(firebaseUser.uid, slots).catch((err) => {
         console.error('Failed to sync timetable:', err);
       });
@@ -1415,7 +1434,7 @@ export default function App() {
         },
       }));
 
-      if (firebaseUser) {
+      if (isCloudSessionActive && firebaseUser) {
         saveTutorThreadDoc(firebaseUser.uid, subject, fullThread).catch((err) => {
           console.error('Failed to sync tutor thread:', err);
         });
@@ -1445,7 +1464,7 @@ export default function App() {
       ...p,
       language: cleanLang,
     }));
-    if (firebaseUser && cloudProfile) {
+    if (isCloudSessionActive && firebaseUser && cloudProfile) {
       saveStudentLanguageDoc(firebaseUser.uid, cleanLang).catch((err) => {
         console.error('Failed to sync language preference:', err);
       });
@@ -1461,7 +1480,7 @@ export default function App() {
         theme: normalized,
       }));
     }
-    if (firebaseUser && cloudProfile) {
+    if (isCloudSessionActive && firebaseUser && cloudProfile) {
       saveStudentThemeDoc(firebaseUser.uid, normalized).catch((err) => {
         console.error('Failed to sync theme preference:', err);
       });
@@ -1486,7 +1505,7 @@ export default function App() {
       };
     });
 
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       saveYouTubeClassDoc(firebaseUser.uid, item).catch((err) => {
         console.error('Failed to sync YouTube class:', err);
       });
@@ -1498,7 +1517,7 @@ export default function App() {
       ...p,
       youtubeClasses: (p.youtubeClasses ?? []).filter((c) => c.id !== classId),
     }));
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       deleteYouTubeClassDoc(firebaseUser.uid, classId).catch((err) => {
         console.error('Failed to delete YouTube class:', err);
       });
@@ -1528,7 +1547,7 @@ export default function App() {
       youtubeClasses: (p.youtubeClasses ?? []).map((c) => (c.id === classId ? updatedClass : c)),
     }));
 
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       saveYouTubeClassDoc(firebaseUser.uid, updatedClass).catch((err) => {
         console.error('Failed to sync YouTube quiz score:', err);
       });
@@ -1597,7 +1616,7 @@ export default function App() {
       paths: curriculumChanged ? p.paths : keptPaths,
     }));
 
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       createOrUpdateStudentAccountDoc(firebaseUser.uid, firebaseUser.email ?? '', {
         name: updates.name,
         classLevel: updates.classLevel,
@@ -1627,7 +1646,7 @@ export default function App() {
     if (curriculumChanged) {
       autoCheckedKeyRef.current = `${updatedProfile.id}|${updatedProfile.syllabus}|${updatedProfile.classLevel}|${updatedProfile.subjects.join(',')}|board_changed`;
       void runBoardSyllabusSync(updatedProfile, { preserveMastery: false });
-    } else if (missingSubjects.length > 0 && autoUpdateSyllabusEnabled) {
+    } else if (missingSubjects.length > 0) {
       autoCheckedKeyRef.current = `${updatedProfile.id}|${updatedProfile.syllabus}|${updatedProfile.classLevel}|${updatedProfile.subjects.join(',')}|missing_subjects`;
       void runBoardSyllabusSync(updatedProfile, {
         subjectsOverride: missingSubjects,
@@ -1641,7 +1660,7 @@ export default function App() {
       ...p,
       subscription,
     }));
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       saveStudentSubscriptionDoc(firebaseUser.uid, subscription).catch((err) => {
         console.error('Failed to sync subscription:', err);
       });
@@ -1654,7 +1673,7 @@ export default function App() {
       ...p,
       reminders: safe,
     }));
-    if (firebaseUser) {
+    if (isCloudSessionActive && firebaseUser) {
       saveStudentRemindersDoc(firebaseUser.uid, safe).catch((err) => {
         console.error('Failed to sync study reminders:', err);
       });
@@ -1889,7 +1908,8 @@ export default function App() {
   };
 
   const showAuthGate = !firebaseUser && !guestMode;
-  const showOnboarding = (Boolean(firebaseUser) && !cloudProfile) || (guestMode && !activeProfile);
+  const showOnboarding =
+    (isCloudSessionActive && !cloudProfile) || (guestMode && !activeProfile);
   const activeSubState = activeProfile
     ? getSubscriptionState(activeProfile.subscription, activeProfile.createdAt)
     : null;
@@ -1899,7 +1919,7 @@ export default function App() {
       <TopBar
         activeProfile={activeProfile}
         activeView={activeView}
-        isAuthenticated={Boolean(firebaseUser)}
+        isAuthenticated={isCloudSessionActive}
         isAuthScreen={showAuthGate}
         alertCount={activeStudyAlerts.length}
         urgentAlertCount={urgentStudyAlertCount}
@@ -2138,7 +2158,7 @@ export default function App() {
             <span>Pathwise · Personalized AI Study Companion</span>
           </span>
           <span>
-            {firebaseUser
+            {isCloudSessionActive && firebaseUser
               ? `Signed in securely as ${firebaseUser.email}`
               : 'Guest preview mode · Sign in with Google to sync privately across devices.'}
           </span>
@@ -2149,7 +2169,7 @@ export default function App() {
         <ProfileModal
           profiles={profiles}
           activeProfile={activeProfile}
-          isAuthenticated={Boolean(firebaseUser)}
+          isAuthenticated={isCloudSessionActive}
           authEmail={firebaseUser?.email ?? null}
           themePreference={themePreference}
           onChangeTheme={handleChangeTheme}

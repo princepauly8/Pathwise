@@ -177,8 +177,10 @@ async function generateContentWithRetry(
 
   for (const model of modelSequence) {
     const isPrimary = model === PRIMARY_MODEL;
-    const maxAttempts = isPrimary ? 1 : 2;
-    const timeoutMs = timeoutOverrideMs ?? (isPrimary ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS);
+    const maxAttempts = isPrimary ? 1 : 3;
+    const timeoutMs = isPrimary
+      ? Math.min(timeoutOverrideMs ?? PRIMARY_TIMEOUT_MS, PRIMARY_TIMEOUT_MS)
+      : (timeoutOverrideMs ?? FALLBACK_TIMEOUT_MS);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -218,13 +220,13 @@ async function generateContentWithRetry(
           break;
         }
 
-        // Do not retry 404 (unavailable model); for fallback 429, allow one short backoff retry for burst limits
+        // Do not retry 404 (unavailable model); for fallback 429/503, retry with jittered backoff
         if (status === 404) {
           break;
         }
 
         if (attempt < maxAttempts) {
-          const baseDelay = status === 429 ? 1300 : 700;
+          const baseDelay = status === 429 ? 1300 : 900;
           const delayMs = baseDelay * attempt + Math.floor(Math.random() * 300);
           await sleep(delayMs);
         }
@@ -366,66 +368,6 @@ const boardMetadataSchema = {
     },
   },
   required: ['academicSession', 'boardAuthority', 'summary', 'highlights'],
-};
-
-const learningPathResponseSchema = {
-  type: Type.OBJECT,
-  properties: {
-    paths: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          subject: { type: Type.STRING },
-          overview: { type: Type.STRING },
-          focusStrategy: { type: Type.STRING },
-          modules: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                order: { type: Type.INTEGER },
-                stage: { type: Type.STRING },
-                title: { type: Type.STRING },
-                subtitle: { type: Type.STRING },
-                estimatedMinutes: { type: Type.INTEGER },
-                concepts: { type: Type.ARRAY, items: { type: Type.STRING } },
-                objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
-                whyItMatters: { type: Type.STRING },
-              },
-              required: [
-                'order',
-                'stage',
-                'title',
-                'subtitle',
-                'estimatedMinutes',
-                'concepts',
-                'objectives',
-                'whyItMatters',
-              ],
-            },
-          },
-        },
-        required: ['subject', 'overview', 'focusStrategy', 'modules'],
-      },
-    },
-  },
-  required: ['paths'],
-};
-
-const boardSyllabusSyncSchema = {
-  type: Type.OBJECT,
-  properties: {
-    academicSession: { type: Type.STRING },
-    boardAuthority: { type: Type.STRING },
-    summary: { type: Type.STRING },
-    highlights: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-    },
-    paths: learningPathResponseSchema.properties.paths,
-  },
-  required: ['academicSession', 'boardAuthority', 'summary', 'highlights', 'paths'],
 };
 
 const lessonResponseSchema = {
@@ -894,7 +836,6 @@ async function startServer() {
         studentName,
         classLevel,
         syllabus,
-        language,
         subjects,
         goal,
         dailyMinutes,
@@ -1008,7 +949,6 @@ async function startServer() {
         studentName,
         classLevel,
         syllabus,
-        language,
         subjects,
         goal,
         dailyMinutes,
@@ -1159,7 +1099,6 @@ async function startServer() {
       const {
         classLevel,
         syllabus,
-        language,
         subject,
         moduleTitle,
         stage,
@@ -1173,7 +1112,6 @@ async function startServer() {
       }
 
       const ai = getAiClient();
-      const langDirective = languageInstruction(language);
       const modeInstructions: Record<string, string> = {
         standard: 'Clear, structured academic notes aligned to the board syllabus.',
         simpler:
@@ -1833,10 +1771,8 @@ async function startServer() {
         studentName,
         classLevel,
         syllabus,
-        language,
         subject,
         moduleTitle,
-        goal,
         history,
         message,
         image,
@@ -1908,7 +1844,6 @@ async function startServer() {
       }
 
       const ai = getAiClient();
-      const langDirective = languageInstruction(language);
       const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
       const transcript = recentHistory
         .map((m: { role?: string; content?: string }) =>
@@ -2448,7 +2383,6 @@ async function startServer() {
         classLevel,
         syllabus,
         subject,
-        language,
         count,
         existingQuestions,
         frames,
@@ -2684,7 +2618,7 @@ async function startServer() {
 
   app.post('/api/crash-revision', async (req, res) => {
     try {
-      const { classLevel, syllabus, language, subject, timeBudgetMinutes, topics, customFocus } =
+      const { classLevel, syllabus, subject, timeBudgetMinutes, topics, customFocus } =
         req.body ?? {};
 
       const cleanClass = cleanText(classLevel, 50) || 'Class 10';
